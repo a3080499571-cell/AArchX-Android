@@ -1,0 +1,20 @@
+library /System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight
+sdk macos 27.0
+exports 2321
+fn 0
+data 1780
+var 0
+special 0
+stub no-declaration 287
+omit no-declaration-missing 176
+omit objc-ivar 8
+omit swift 70
+host-missing 0
+objc-classes 253
+objc-eh-types 0
+objc-ivars 8
+ld-pseudo-skipped 0
+overrides 0
+override-shapes 0
+override-structs 0
+override-opaque 0

@@ -1,0 +1,27 @@
+AArchX for Android
+==================
+
+An Android (arm64) port of AArchX, an x86-64 to arm64 translator written from scratch.
+
+Upstream
+--------
+AArchX — https://github.com/mont127/AArchX
+Licence: GNU Lesser General Public License, version 2.1 or later (LGPL-2.1-or-later).
+Copyright (C) 2026 the AArchX authors.
+
+This repository
+---------------
+A modified version of AArchX for Android. The translation core (decoder,
+interpreter, JIT, dynamic linker, syscall layer, translation cache) comes from
+AArchX; the Android layer (android_compat.h, android_bridge.c, android_syscall.c,
+android_dylib.c, android_imports.c, android_objc.c, android_objc_enc.c,
+android_run.c, android_stubs.c, scripts/build-android.sh, tests/android/) was
+added for this port.
+
+Everything in this repository is under the LGPL-2.1-or-later. See LICENSE,
+THIRD_PARTY_NOTICES.md and docs/android.md.
+
+Source availability
+-------------------
+The complete source is this repository. The port's changes are in the tree and
+in its git history; modified AArchX files carry a notice at their top.

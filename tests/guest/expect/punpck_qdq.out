@@ -1,0 +1,19 @@
+punpckhqdq rr lo 0x3333333344444444
+punpckhqdq rr hi 0x7777777788888888
+punpckhqdq same lo 0x3333333344444444
+punpckhqdq same hi 0x3333333344444444
+punpckhqdq rm lo 0x3333333344444444
+punpckhqdq rm hi 0x7777777788888888
+punpcklqdq rr lo 0x1111111122222222
+punpcklqdq rr hi 0x5555555566666666
+punpcklqdq same lo 0x1111111122222222
+punpcklqdq same hi 0x1111111122222222
+punpcklqdq rm lo 0x1111111122222222
+punpcklqdq rm hi 0x5555555566666666
+punpckhqdq rex rr lo 0x7777777788888888
+punpckhqdq rex rr hi 0x3333333344444444
+punpckhqdq rex same lo 0x7777777788888888
+punpckhqdq rex same hi 0x7777777788888888
+punpcklqdq rex rm lo 0x5555555566666666
+punpcklqdq rex rm hi 0x1111111122222222
+done

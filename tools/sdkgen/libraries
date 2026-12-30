@@ -1,0 +1,792 @@
+# The libraries sdkgen knows how to generate, and how to read each one.
+#
+#     library <name> <install-name> <tbd path inside the SDK>
+#     library <name> <install-name> tools/sdkgen/own/<file>.tbd
+#     language c | objective-c
+#     pass <umbrella header in tools/sdkgen/headers> [-D<macro>=<value>]...
+#
+# <name> is what tools/sdkgen.sh is given on its command line.  The database is
+# written for <install-name>, into the file named after its last component.
+# The .tbd is read for every document in it, and a library it re-exports is
+# folded into the export list when a program linked against this one imports
+# that library's symbols by this one's ordinal: when it names a parent
+# umbrella, which is what marks the libraries under /usr/lib/system as parts of
+# libSystem rather than libraries of their own, or when its install name is
+# outside the public locations the linker links directly, which is what makes
+# UIFoundation and CollectionViewCore in /System/Library/PrivateFrameworks
+# parts of AppKit.  CoreFoundation re-exports libobjc, Foundation re-exports
+# CoreFoundation and libobjc, and AppKit re-exports Foundation and
+# ApplicationServices, all public, so each keeps its exports in its own file:
+# an x86_64 program linked against AppKit alone gets a load command of its own
+# for CoreGraphics, which ApplicationServices re-exports, and imports
+# CGContextFillRect from there.
+#
+# A library's headers are parsed as C unless it names objective-c, which
+# libobjc, Foundation and AppKit do because their headers declare classes and
+# protocols that plain C cannot parse.  The .layouts file records the language
+# so tools/sdkgen/layout_check.sh compiles its probe the same way.
+#
+# Each pass is parsed twice, for x86_64 and for arm64, and an export takes its
+# declaration from the first pass whose x86_64 parse spells it.  libSystem needs
+# four, because two families of variant entry points are declared only under a
+# macro that would rename the plain entry point if it were set in the first
+# pass: the $NOCANCEL variants of the cancellation points want
+# __DARWIN_NON_CANCELABLE, and the $DARWIN_EXTSN variants of fopen, fdopen,
+# popen, getgroups, select and pselect want _DARWIN_C_SOURCE, and pselect and
+# select have a variant with both suffixes.
+#
+# A .tbd path under tools/sdkgen names a file of the generator's own, for a
+# library the SDK has no .tbd for.  libRosetta is the one such library: private,
+# with neither .tbd nor header, and asked for by name all the same.  Apple's
+# libd3dshared, which a Wine built with the Game Porting Toolkit loads for every
+# 32-bit Windows program, opens it with dlopen and calls
+# rosetta_get_runtime_version through the pointer dlsym returned without
+# looking at it, so a process with no libRosetta ends in a call to address 0.
+# Its .tbd and header here list the three exports that answer, as observed.
+#
+# libncurses is here for the shell rather than for curses programs: /bin/sh
+# execs bash, which links it for readline's terminal handling, and system and
+# popen start their command under /bin/sh.
+library libSystem /usr/lib/libSystem.B.dylib usr/lib/libSystem.B.tbd
+pass libSystem.h
+pass libSystem.h -D__DARWIN_NON_CANCELABLE=1
+pass libSystem.h -D_DARWIN_C_SOURCE
+pass libSystem.h -D_DARWIN_C_SOURCE -D__DARWIN_NON_CANCELABLE=1
+
+library CoreFoundation /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation System/Library/Frameworks/CoreFoundation.framework/CoreFoundation.tbd
+pass CoreFoundation.h
+
+library libobjc /usr/lib/libobjc.A.dylib usr/lib/libobjc.A.tbd
+language objective-c
+pass libobjc.h
+
+library Foundation /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation System/Library/Frameworks/Foundation.framework/Foundation.tbd
+language objective-c
+pass Foundation.h
+
+library ExceptionHandling /System/Library/Frameworks/ExceptionHandling.framework/Versions/A/ExceptionHandling System/Library/Frameworks/ExceptionHandling.framework/ExceptionHandling.tbd
+language objective-c
+pass ExceptionHandling.h
+
+library CoreGraphics /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics System/Library/Frameworks/CoreGraphics.framework/CoreGraphics.tbd
+pass CoreGraphics.h
+
+library AppKit /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit System/Library/Frameworks/AppKit.framework/AppKit.tbd
+language objective-c
+pass AppKit.h
+
+library libncurses /usr/lib/libncurses.5.4.dylib usr/lib/libncurses.5.4.tbd
+pass libncurses.h
+
+library libutil /usr/lib/libutil.dylib usr/lib/libutil.tbd
+pass libutil.h
+
+library libz /usr/lib/libz.1.dylib usr/lib/libz.tbd
+pass libz.h
+
+library CFNetwork /System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork System/Library/Frameworks/CFNetwork.framework/CFNetwork.tbd
+pass CFNetwork.h
+
+library SystemConfiguration /System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration.tbd
+pass SystemConfiguration.h
+pass SystemConfigurationDHCP.h
+
+library Security /System/Library/Frameworks/Security.framework/Versions/A/Security System/Library/Frameworks/Security.framework/Security.tbd
+pass Security.h
+
+library CoreServices /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices System/Library/Frameworks/CoreServices.framework/CoreServices.tbd
+pass CoreServices.h
+
+library CoreMedia /System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia System/Library/Frameworks/CoreMedia.framework/CoreMedia.tbd
+pass CoreMedia.h
+
+library CoreVideo /System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo System/Library/Frameworks/CoreVideo.framework/CoreVideo.tbd
+pass CoreVideo.h
+
+library VideoToolbox /System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox System/Library/Frameworks/VideoToolbox.framework/VideoToolbox.tbd
+pass VideoToolbox.h
+
+library libiconv /usr/lib/libiconv.2.dylib usr/lib/libiconv.tbd
+pass libiconv.h
+
+library IOKit /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit System/Library/Frameworks/IOKit.framework/IOKit.tbd
+pass IOKit.h
+
+library DiskArbitration /System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration System/Library/Frameworks/DiskArbitration.framework/DiskArbitration.tbd
+pass DiskArbitration.h
+
+library Carbon /System/Library/Frameworks/Carbon.framework/Versions/A/Carbon System/Library/Frameworks/Carbon.framework/Carbon.tbd
+pass Carbon.h
+
+library Cocoa /System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa System/Library/Frameworks/Cocoa.framework/Cocoa.tbd
+language objective-c
+pass Cocoa.h
+
+library AudioToolbox /System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox System/Library/Frameworks/AudioToolbox.framework/AudioToolbox.tbd
+pass AudioToolbox.h
+
+library libbz2 /usr/lib/libbz2.1.0.dylib usr/lib/libbz2.tbd
+pass libbz2.h
+
+# CoreAnalytics is private, but the SDK carries its .tbd, and D3DMetal links
+# it; its header declares what Apple's own open-source callers call.
+library CoreAnalytics /System/Library/PrivateFrameworks/CoreAnalytics.framework/Versions/A/CoreAnalytics System/Library/PrivateFrameworks/CoreAnalytics.framework/CoreAnalytics.tbd
+language objective-c
+pass CoreAnalytics.h
+
+library CoreAudio /System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio System/Library/Frameworks/CoreAudio.framework/CoreAudio.tbd
+language objective-c
+pass CoreAudio.h
+
+library CoreHaptics /System/Library/Frameworks/CoreHaptics.framework/Versions/A/CoreHaptics System/Library/Frameworks/CoreHaptics.framework/CoreHaptics.tbd
+language objective-c
+pass CoreHaptics.h
+
+library ForceFeedback /System/Library/Frameworks/ForceFeedback.framework/Versions/A/ForceFeedback System/Library/Frameworks/ForceFeedback.framework/ForceFeedback.tbd
+pass ForceFeedback.h
+
+library GameController /System/Library/Frameworks/GameController.framework/Versions/A/GameController System/Library/Frameworks/GameController.framework/GameController.tbd
+language objective-c
+pass GameController.h
+
+library Metal /System/Library/Frameworks/Metal.framework/Versions/A/Metal System/Library/Frameworks/Metal.framework/Metal.tbd
+language objective-c
+pass Metal.h
+
+library QuartzCore /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore System/Library/Frameworks/QuartzCore.framework/QuartzCore.tbd
+language objective-c
+pass QuartzCore.h
+
+library UserNotifications /System/Library/Frameworks/UserNotifications.framework/Versions/A/UserNotifications System/Library/Frameworks/UserNotifications.framework/UserNotifications.tbd
+language objective-c
+pass UserNotifications.h
+
+library OpenGL /System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL System/Library/Frameworks/OpenGL.framework/OpenGL.tbd
+pass OpenGL.h
+pass libGL.h
+pass libGL3.h
+pass libGLU.h
+
+library libGL /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL.dylib System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libGL.tbd
+pass libGL.h
+pass libGL3.h
+
+library IOSurface /System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface System/Library/Frameworks/IOSurface.framework/IOSurface.tbd
+pass IOSurface.h
+
+library Accelerate /System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate System/Library/Frameworks/Accelerate.framework/Accelerate.tbd
+pass Accelerate.h
+pass Accelerate.h -DACCELERATE_NEW_LAPACK
+pass Accelerate.h -DACCELERATE_NEW_LAPACK -DACCELERATE_LAPACK_ILP64
+
+library ApplicationServices /System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices System/Library/Frameworks/ApplicationServices.framework/ApplicationServices.tbd
+pass ApplicationServices.h
+
+library CoreText /System/Library/Frameworks/CoreText.framework/Versions/A/CoreText System/Library/Frameworks/CoreText.framework/CoreText.tbd
+pass CoreText.h
+
+library OpenAL /System/Library/Frameworks/OpenAL.framework/Versions/A/OpenAL System/Library/Frameworks/OpenAL.framework/OpenAL.tbd
+pass OpenAL.h
+
+library GLUT /System/Library/Frameworks/GLUT.framework/Versions/A/GLUT System/Library/Frameworks/GLUT.framework/GLUT.tbd
+pass GLUT.h
+
+library GLKit /System/Library/Frameworks/GLKit.framework/Versions/A/GLKit System/Library/Frameworks/GLKit.framework/GLKit.tbd
+language objective-c
+pass GLKit.h
+
+library IOBluetooth /System/Library/Frameworks/IOBluetooth.framework/Versions/A/IOBluetooth System/Library/Frameworks/IOBluetooth.framework/IOBluetooth.tbd
+language objective-c
+pass IOBluetooth.h
+
+library AVFoundation /System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation System/Library/Frameworks/AVFoundation.framework/AVFoundation.tbd
+language objective-c
+pass AVFoundation.h
+
+library AVFAudio /System/Library/Frameworks/AVFAudio.framework/Versions/A/AVFAudio System/Library/Frameworks/AVFAudio.framework/AVFAudio.tbd
+language objective-c
+pass AVFAudio.h
+
+library CoreImage /System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage System/Library/Frameworks/CoreImage.framework/CoreImage.tbd
+language objective-c
+pass CoreImage.h
+
+library Vision /System/Library/Frameworks/Vision.framework/Versions/A/Vision System/Library/Frameworks/Vision.framework/Vision.tbd
+language objective-c
+pass Vision.h
+
+library OpenDirectory /System/Library/Frameworks/OpenDirectory.framework/Versions/A/OpenDirectory System/Library/Frameworks/OpenDirectory.framework/OpenDirectory.tbd
+language objective-c
+pass OpenDirectory.h
+
+library CoreBluetooth /System/Library/Frameworks/CoreBluetooth.framework/Versions/A/CoreBluetooth System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth.tbd
+language objective-c
+pass CoreBluetooth.h
+
+library CoreMIDI /System/Library/Frameworks/CoreMIDI.framework/Versions/A/CoreMIDI System/Library/Frameworks/CoreMIDI.framework/CoreMIDI.tbd
+language objective-c
+pass CoreMIDI.h
+
+library CoreML /System/Library/Frameworks/CoreML.framework/Versions/A/CoreML System/Library/Frameworks/CoreML.framework/CoreML.tbd
+language objective-c
+pass CoreML.h
+
+library MLCompute /System/Library/Frameworks/MLCompute.framework/Versions/A/MLCompute System/Library/Frameworks/MLCompute.framework/MLCompute.tbd
+language objective-c
+pass MLCompute.h
+
+library CoreWLAN /System/Library/Frameworks/CoreWLAN.framework/Versions/A/CoreWLAN System/Library/Frameworks/CoreWLAN.framework/CoreWLAN.tbd
+language objective-c
+pass CoreWLAN.h
+
+library CryptoTokenKit /System/Library/Frameworks/CryptoTokenKit.framework/Versions/A/CryptoTokenKit System/Library/Frameworks/CryptoTokenKit.framework/CryptoTokenKit.tbd
+language objective-c
+pass CryptoTokenKit.h
+
+library ImageCaptureCore /System/Library/Frameworks/ImageCaptureCore.framework/Versions/A/ImageCaptureCore System/Library/Frameworks/ImageCaptureCore.framework/ImageCaptureCore.tbd
+language objective-c
+pass ImageCaptureCore.h
+
+library ICADevices /System/Library/Frameworks/ICADevices.framework/Versions/A/ICADevices System/Library/Frameworks/ICADevices.framework/ICADevices.tbd
+pass ICADevices.h
+
+library LocalAuthentication /System/Library/Frameworks/LocalAuthentication.framework/Versions/A/LocalAuthentication System/Library/Frameworks/LocalAuthentication.framework/LocalAuthentication.tbd
+language objective-c
+pass LocalAuthentication.h
+
+library MediaAccessibility /System/Library/Frameworks/MediaAccessibility.framework/Versions/A/MediaAccessibility System/Library/Frameworks/MediaAccessibility.framework/MediaAccessibility.tbd
+language objective-c
+pass MediaAccessibility.h
+
+library SafariServices /System/Library/Frameworks/SafariServices.framework/Versions/A/SafariServices System/Library/Frameworks/SafariServices.framework/SafariServices.tbd
+language objective-c
+pass SafariServices.h
+
+library SecurityInterface /System/Library/Frameworks/SecurityInterface.framework/Versions/A/SecurityInterface System/Library/Frameworks/SecurityInterface.framework/SecurityInterface.tbd
+language objective-c
+pass SecurityInterface.h
+
+library libbsm /usr/lib/libbsm.0.dylib usr/lib/libbsm.tbd
+pass libbsm.h
+
+library libcups /usr/lib/libcups.2.dylib usr/lib/libcups.tbd
+pass libcups.h
+
+library libresolv /usr/lib/libresolv.9.dylib usr/lib/libresolv.tbd
+pass libresolv.h
+
+library libsandbox /usr/lib/libsandbox.1.dylib usr/lib/libsandbox.tbd
+pass libsandbox.h
+
+library AuthenticationServices /System/Library/Frameworks/AuthenticationServices.framework/Versions/A/AuthenticationServices System/Library/Frameworks/AuthenticationServices.framework/AuthenticationServices.tbd
+language objective-c
+pass AuthenticationServices.h
+
+library CoreLocation /System/Library/Frameworks/CoreLocation.framework/Versions/A/CoreLocation System/Library/Frameworks/CoreLocation.framework/CoreLocation.tbd
+language objective-c
+pass CoreLocation.h
+
+library ServiceManagement /System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement System/Library/Frameworks/ServiceManagement.framework/ServiceManagement.tbd
+language objective-c
+pass ServiceManagement.h
+
+library UniformTypeIdentifiers /System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers.tbd
+language objective-c
+pass UniformTypeIdentifiers.h
+
+library CoreMediaIO /System/Library/Frameworks/CoreMediaIO.framework/Versions/A/CoreMediaIO System/Library/Frameworks/CoreMediaIO.framework/CoreMediaIO.tbd
+language objective-c
+pass CoreMediaIO.h
+
+library Network /System/Library/Frameworks/Network.framework/Versions/A/Network System/Library/Frameworks/Network.framework/Network.tbd
+pass Network.h
+
+library MediaPlayer /System/Library/Frameworks/MediaPlayer.framework/Versions/A/MediaPlayer System/Library/Frameworks/MediaPlayer.framework/MediaPlayer.tbd
+language objective-c
+pass MediaPlayer.h
+
+library StoreKit /System/Library/Frameworks/StoreKit.framework/Versions/A/StoreKit System/Library/Frameworks/StoreKit.framework/StoreKit.tbd
+language objective-c
+pass StoreKit.h
+
+library QuickLookUI /System/Library/Frameworks/QuickLookUI.framework/Versions/A/QuickLookUI System/Library/Frameworks/QuickLookUI.framework/QuickLookUI.tbd
+language objective-c
+pass QuickLookUI.h
+
+library Accessibility /System/Library/Frameworks/Accessibility.framework/Versions/A/Accessibility System/Library/Frameworks/Accessibility.framework/Accessibility.tbd
+language objective-c
+pass Accessibility.h
+
+library ImageIO /System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO System/Library/Frameworks/ImageIO.framework/ImageIO.tbd
+pass ImageIO.h
+
+library GSS /System/Library/Frameworks/GSS.framework/Versions/A/GSS System/Library/Frameworks/GSS.framework/GSS.tbd
+pass GSS.h
+
+library TWAIN /System/Library/Frameworks/TWAIN.framework/Versions/A/TWAIN System/Library/Frameworks/TWAIN.framework/TWAIN.tbd
+pass TWAIN.h
+
+library WebKit /System/Library/Frameworks/WebKit.framework/Versions/A/WebKit System/Library/Frameworks/WebKit.framework/WebKit.tbd
+language objective-c
+pass WebKit.h
+
+library Contacts /System/Library/Frameworks/Contacts.framework/Versions/A/Contacts System/Library/Frameworks/Contacts.framework/Contacts.tbd
+language objective-c
+pass Contacts.h
+
+library Accounts /System/Library/Frameworks/Accounts.framework/Versions/A/Accounts System/Library/Frameworks/Accounts.framework/Accounts.tbd
+language objective-c
+pass Accounts.h
+
+library CloudKit /System/Library/Frameworks/CloudKit.framework/Versions/A/CloudKit System/Library/Frameworks/CloudKit.framework/CloudKit.tbd
+language objective-c
+pass CloudKit.h
+
+library SecurityFoundation /System/Library/Frameworks/SecurityFoundation.framework/Versions/A/SecurityFoundation System/Library/Frameworks/SecurityFoundation.framework/SecurityFoundation.tbd
+language objective-c
+pass SecurityFoundation.h
+
+library CoreData /System/Library/Frameworks/CoreData.framework/Versions/A/CoreData System/Library/Frameworks/CoreData.framework/CoreData.tbd
+language objective-c
+pass CoreData.h
+
+library CoreSpotlight /System/Library/Frameworks/CoreSpotlight.framework/Versions/A/CoreSpotlight System/Library/Frameworks/CoreSpotlight.framework/CoreSpotlight.tbd
+language objective-c
+pass CoreSpotlight.h
+
+library ContactsUI /System/Library/Frameworks/ContactsUI.framework/Versions/A/ContactsUI System/Library/Frameworks/ContactsUI.framework/ContactsUI.tbd
+language objective-c
+pass ContactsUI.h
+
+library Intents /System/Library/Frameworks/Intents.framework/Versions/A/Intents System/Library/Frameworks/Intents.framework/Intents.tbd
+language objective-c
+pass Intents.h
+
+library MetalKit /System/Library/Frameworks/MetalKit.framework/Versions/A/MetalKit System/Library/Frameworks/MetalKit.framework/MetalKit.tbd
+language objective-c
+pass MetalKit.h
+
+library Photos /System/Library/Frameworks/Photos.framework/Versions/A/Photos System/Library/Frameworks/Photos.framework/Photos.tbd
+language objective-c
+pass Photos.h
+
+library AVKit /System/Library/Frameworks/AVKit.framework/Versions/A/AVKit System/Library/Frameworks/AVKit.framework/AVKit.tbd
+language objective-c
+pass AVKit.h
+
+library PDFKit /System/Library/Frameworks/PDFKit.framework/Versions/A/PDFKit System/Library/Frameworks/PDFKit.framework/PDFKit.tbd
+language objective-c
+pass PDFKit.h
+
+library MetalPerformanceShaders /System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/MetalPerformanceShaders System/Library/Frameworks/MetalPerformanceShaders.framework/MetalPerformanceShaders.tbd
+language objective-c
+pass MetalPerformanceShaders.h
+
+library FileProvider /System/Library/Frameworks/FileProvider.framework/Versions/A/FileProvider System/Library/Frameworks/FileProvider.framework/FileProvider.tbd
+language objective-c
+pass FileProvider.h
+
+library libsqlite3 /usr/lib/libsqlite3.dylib usr/lib/libsqlite3.tbd
+pass libsqlite3.h
+
+library libxml2 /usr/lib/libxml2.2.dylib usr/lib/libxml2.2.tbd
+pass libxml2.h -iwithsysroot/usr/include/libxml2
+
+library libcompression /usr/lib/libcompression.dylib usr/lib/libcompression.tbd
+pass libcompression.h
+
+library libicucore /usr/lib/libicucore.A.dylib usr/lib/libicucore.A.tbd
+pass libicucore.h
+
+library liblzma /usr/lib/liblzma.5.dylib usr/lib/liblzma.tbd
+pass liblzma.h
+
+library libxcselect /usr/lib/libxcselect.dylib usr/lib/libxcselect.tbd
+pass libxcselect.h
+
+library libMobileGestalt /usr/lib/libMobileGestalt.dylib usr/lib/libMobileGestalt.tbd
+pass libMobileGestalt.h
+
+library libDiagnosticMessagesClient /usr/lib/libDiagnosticMessagesClient.dylib usr/lib/libDiagnosticMessagesClient.tbd
+pass libDiagnosticMessagesClient.h
+
+library AddressBook /System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook System/Library/Frameworks/AddressBook.framework/AddressBook.tbd
+language objective-c
+pass AddressBook.h
+
+library AudioUnit /System/Library/Frameworks/AudioUnit.framework/Versions/A/AudioUnit System/Library/Frameworks/AudioUnit.framework/AudioUnit.tbd
+pass AudioUnit.h
+
+library DiscRecording /System/Library/Frameworks/DiscRecording.framework/Versions/A/DiscRecording System/Library/Frameworks/DiscRecording.framework/DiscRecording.tbd
+language objective-c
+pass DiscRecording.h
+
+library SystemExtensions /System/Library/Frameworks/SystemExtensions.framework/Versions/A/SystemExtensions System/Library/Frameworks/SystemExtensions.framework/SystemExtensions.tbd
+language objective-c
+pass SystemExtensions.h
+
+library libedit /usr/lib/libedit.3.dylib usr/lib/libedit.tbd
+pass libedit.h
+
+library libcurl /usr/lib/libcurl.4.dylib usr/lib/libcurl.tbd
+pass libcurl.h
+
+library libexpat /usr/lib/libexpat.1.dylib usr/lib/libexpat.tbd
+pass libexpat.h
+
+library libxo /usr/lib/libxo.dylib usr/lib/libxo.tbd
+pass libxo.h
+
+library libmd /usr/lib/libmd.dylib usr/lib/libmd.tbd
+pass libmd.h
+
+library libarchive /usr/lib/libarchive.2.dylib usr/lib/libarchive.tbd
+pass libarchive.h
+
+library Kerberos /System/Library/Frameworks/Kerberos.framework/Versions/A/Kerberos System/Library/Frameworks/Kerberos.framework/Kerberos.tbd
+pass Kerberos.h
+
+library _LocationEssentials /System/Library/Frameworks/_LocationEssentials.framework/Versions/A/_LocationEssentials System/Library/Frameworks/_LocationEssentials.framework/_LocationEssentials.tbd
+language objective-c
+pass _LocationEssentials.h
+
+library JavaScriptCore /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/JavaScriptCore System/Library/Frameworks/JavaScriptCore.framework/JavaScriptCore.tbd
+language objective-c
+pass JavaScriptCore.h
+
+library ColorSync /System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync System/Library/Frameworks/ColorSync.framework/ColorSync.tbd
+pass ColorSync.h
+
+library libsasl2 /usr/lib/libsasl2.2.dylib usr/lib/libsasl2.2.tbd
+pass libsasl2.h
+
+library libpam /usr/lib/libpam.2.dylib usr/lib/libpam.2.tbd
+pass libpam.h
+
+library ScreenCaptureKit /System/Library/Frameworks/ScreenCaptureKit.framework/Versions/A/ScreenCaptureKit System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit.tbd
+language objective-c
+pass ScreenCaptureKit.h
+
+library SharedWithYou /System/Library/Frameworks/SharedWithYou.framework/Versions/A/SharedWithYou System/Library/Frameworks/SharedWithYou.framework/SharedWithYou.tbd
+language objective-c
+pass SharedWithYou.h
+
+library SharedWithYouCore /System/Library/Frameworks/SharedWithYouCore.framework/Versions/A/SharedWithYouCore System/Library/Frameworks/SharedWithYouCore.framework/SharedWithYouCore.tbd
+language objective-c
+pass SharedWithYouCore.h
+
+library QuickLook /System/Library/Frameworks/QuickLook.framework/Versions/A/QuickLook System/Library/Frameworks/QuickLook.framework/QuickLook.tbd
+pass QuickLook.h
+
+library PhotosUI /System/Library/Frameworks/PhotosUI.framework/Versions/A/PhotosUI System/Library/Frameworks/PhotosUI.framework/PhotosUI.tbd
+language objective-c
+pass PhotosUI.h
+
+library NetFS /System/Library/Frameworks/NetFS.framework/Versions/A/NetFS System/Library/Frameworks/NetFS.framework/NetFS.tbd
+pass NetFS.h
+
+library NetworkExtension /System/Library/Frameworks/NetworkExtension.framework/Versions/A/NetworkExtension System/Library/Frameworks/NetworkExtension.framework/NetworkExtension.tbd
+language objective-c
+pass NetworkExtension.h
+
+library QuickLookThumbnailing /System/Library/Frameworks/QuickLookThumbnailing.framework/Versions/A/QuickLookThumbnailing System/Library/Frameworks/QuickLookThumbnailing.framework/QuickLookThumbnailing.tbd
+language objective-c
+pass QuickLookThumbnailing.h
+
+library ScriptingBridge /System/Library/Frameworks/ScriptingBridge.framework/Versions/A/ScriptingBridge System/Library/Frameworks/ScriptingBridge.framework/ScriptingBridge.tbd
+language objective-c
+pass ScriptingBridge.h
+
+library MediaToolbox /System/Library/Frameworks/MediaToolbox.framework/Versions/A/MediaToolbox System/Library/Frameworks/MediaToolbox.framework/MediaToolbox.tbd
+pass MediaToolbox.h
+
+library AVRouting /System/Library/Frameworks/AVRouting.framework/Versions/A/AVRouting System/Library/Frameworks/AVRouting.framework/AVRouting.tbd
+language objective-c
+pass AVRouting.h
+
+library NaturalLanguage /System/Library/Frameworks/NaturalLanguage.framework/Versions/A/NaturalLanguage System/Library/Frameworks/NaturalLanguage.framework/NaturalLanguage.tbd
+language objective-c
+pass NaturalLanguage.h
+
+library SceneKit /System/Library/Frameworks/SceneKit.framework/Versions/A/SceneKit System/Library/Frameworks/SceneKit.framework/SceneKit.tbd
+language objective-c
+pass SceneKit.h
+
+library Speech /System/Library/Frameworks/Speech.framework/Versions/A/Speech System/Library/Frameworks/Speech.framework/Speech.tbd
+language objective-c
+pass Speech.h
+
+library AudioVideoBridging /System/Library/Frameworks/AudioVideoBridging.framework/Versions/A/AudioVideoBridging System/Library/Frameworks/AudioVideoBridging.framework/AudioVideoBridging.tbd
+language objective-c
+pass AudioVideoBridging.h
+
+library Quartz /System/Library/Frameworks/Quartz.framework/Versions/A/Quartz System/Library/Frameworks/Quartz.framework/Quartz.tbd
+language objective-c
+pass Quartz.h
+
+library DirectoryService /System/Library/Frameworks/DirectoryService.framework/Versions/A/DirectoryService System/Library/Frameworks/DirectoryService.framework/DirectoryService.tbd
+pass DirectoryService.h
+
+library CallKit /System/Library/Frameworks/CallKit.framework/Versions/A/CallKit System/Library/Frameworks/CallKit.framework/CallKit.tbd
+language objective-c
+pass CallKit.h
+
+library EventKit /System/Library/Frameworks/EventKit.framework/Versions/A/EventKit System/Library/Frameworks/EventKit.framework/EventKit.tbd
+language objective-c
+pass EventKit.h
+
+library iTunesLibrary /System/Library/Frameworks/iTunesLibrary.framework/Versions/A/iTunesLibrary System/Library/Frameworks/iTunesLibrary.framework/iTunesLibrary.tbd
+language objective-c
+pass iTunesLibrary.h
+
+library LinkPresentation /System/Library/Frameworks/LinkPresentation.framework/Versions/A/LinkPresentation System/Library/Frameworks/LinkPresentation.framework/LinkPresentation.tbd
+language objective-c
+pass LinkPresentation.h
+
+library PencilKit /System/Library/Frameworks/PencilKit.framework/Versions/A/PencilKit System/Library/Frameworks/PencilKit.framework/PencilKit.tbd
+language objective-c
+pass PencilKit.h
+
+library ClassKit /System/Library/Frameworks/ClassKit.framework/Versions/A/ClassKit System/Library/Frameworks/ClassKit.framework/ClassKit.tbd
+language objective-c
+pass ClassKit.h
+
+library IOBluetoothUI /System/Library/Frameworks/IOBluetoothUI.framework/Versions/A/IOBluetoothUI System/Library/Frameworks/IOBluetoothUI.framework/IOBluetoothUI.tbd
+language objective-c
+pass IOBluetoothUI.h
+
+library MetricKit /System/Library/Frameworks/MetricKit.framework/Versions/A/MetricKit System/Library/Frameworks/MetricKit.framework/MetricKit.tbd
+language objective-c
+pass MetricKit.h
+
+library LDAP /System/Library/Frameworks/LDAP.framework/Versions/A/LDAP System/Library/Frameworks/LDAP.framework/LDAP.tbd
+pass LDAP.h
+
+library NearbyInteraction /System/Library/Frameworks/NearbyInteraction.framework/Versions/A/NearbyInteraction System/Library/Frameworks/NearbyInteraction.framework/NearbyInteraction.tbd
+language objective-c
+pass NearbyInteraction.h
+
+library SpriteKit /System/Library/Frameworks/SpriteKit.framework/Versions/A/SpriteKit System/Library/Frameworks/SpriteKit.framework/SpriteKit.tbd
+language objective-c
+pass SpriteKit.h
+
+library CoreTelephony /System/Library/Frameworks/CoreTelephony.framework/Versions/A/CoreTelephony System/Library/Frameworks/CoreTelephony.framework/CoreTelephony.tbd
+language objective-c
+pass CoreTelephony.h
+
+library CoreMotion /System/Library/Frameworks/CoreMotion.framework/Versions/A/CoreMotion System/Library/Frameworks/CoreMotion.framework/CoreMotion.tbd
+language objective-c
+pass CoreMotion.h
+
+library Automator /System/Library/Frameworks/Automator.framework/Versions/A/Automator System/Library/Frameworks/Automator.framework/Automator.tbd
+language objective-c
+pass Automator.h
+
+library ShazamKit /System/Library/Frameworks/ShazamKit.framework/Versions/A/ShazamKit System/Library/Frameworks/ShazamKit.framework/ShazamKit.tbd
+language objective-c
+pass ShazamKit.h
+
+library ScreenSaver /System/Library/Frameworks/ScreenSaver.framework/Versions/A/ScreenSaver System/Library/Frameworks/ScreenSaver.framework/ScreenSaver.tbd
+language objective-c
+pass ScreenSaver.h
+
+library PreferencePanes /System/Library/Frameworks/PreferencePanes.framework/Versions/A/PreferencePanes System/Library/Frameworks/PreferencePanes.framework/PreferencePanes.tbd
+language objective-c
+pass PreferencePanes.h
+
+library MapKit /System/Library/Frameworks/MapKit.framework/Versions/A/MapKit System/Library/Frameworks/MapKit.framework/MapKit.tbd
+language objective-c
+pass MapKit.h
+
+library FSKit /System/Library/Frameworks/FSKit.framework/Versions/A/FSKit System/Library/Frameworks/FSKit.framework/FSKit.tbd
+language objective-c
+pass FSKit.h
+
+library PCSC /System/Library/Frameworks/PCSC.framework/Versions/A/PCSC System/Library/Frameworks/PCSC.framework/PCSC.tbd
+pass PCSC.h
+
+library PushKit /System/Library/Frameworks/PushKit.framework/Versions/A/PushKit System/Library/Frameworks/PushKit.framework/PushKit.tbd
+language objective-c
+pass PushKit.h
+
+library VideoSubscriberAccount /System/Library/Frameworks/VideoSubscriberAccount.framework/Versions/A/VideoSubscriberAccount System/Library/Frameworks/VideoSubscriberAccount.framework/VideoSubscriberAccount.tbd
+language objective-c
+pass VideoSubscriberAccount.h
+
+library OSAKit /System/Library/Frameworks/OSAKit.framework/Versions/A/OSAKit System/Library/Frameworks/OSAKit.framework/OSAKit.tbd
+language objective-c
+pass OSAKit.h
+
+library Collaboration /System/Library/Frameworks/Collaboration.framework/Versions/A/Collaboration System/Library/Frameworks/Collaboration.framework/Collaboration.tbd
+language objective-c
+pass Collaboration.h
+
+library LocalAuthenticationEmbeddedUI /System/Library/Frameworks/LocalAuthenticationEmbeddedUI.framework/Versions/A/LocalAuthenticationEmbeddedUI System/Library/Frameworks/LocalAuthenticationEmbeddedUI.framework/LocalAuthenticationEmbeddedUI.tbd
+language objective-c
+pass LocalAuthenticationEmbeddedUI.h
+
+library Tcl /System/Library/Frameworks/Tcl.framework/Versions/8.5/Tcl System/Library/Frameworks/Tcl.framework/Tcl.tbd
+pass Tcl.h
+
+library GameKit /System/Library/Frameworks/GameKit.framework/Versions/A/GameKit System/Library/Frameworks/GameKit.framework/GameKit.tbd
+language objective-c
+pass GameKit.h
+
+library ModelIO /System/Library/Frameworks/ModelIO.framework/Versions/A/ModelIO System/Library/Frameworks/ModelIO.framework/ModelIO.tbd
+language objective-c
+pass ModelIO.h
+
+library OpenCL /System/Library/Frameworks/OpenCL.framework/Versions/A/OpenCL System/Library/Frameworks/OpenCL.framework/OpenCL.tbd
+pass OpenCL.h
+
+library OSLog /System/Library/Frameworks/OSLog.framework/Versions/A/OSLog System/Library/Frameworks/OSLog.framework/OSLog.tbd
+language objective-c
+pass OSLog.h
+
+library vmnet /System/Library/Frameworks/vmnet.framework/Versions/A/vmnet System/Library/Frameworks/vmnet.framework/vmnet.tbd
+pass vmnet.h
+
+library ParavirtualizedGraphics /System/Library/Frameworks/ParavirtualizedGraphics.framework/Versions/A/ParavirtualizedGraphics System/Library/Frameworks/ParavirtualizedGraphics.framework/ParavirtualizedGraphics.tbd
+language objective-c
+pass ParavirtualizedGraphics.h
+
+library DeviceCheck /System/Library/Frameworks/DeviceCheck.framework/Versions/A/DeviceCheck System/Library/Frameworks/DeviceCheck.framework/DeviceCheck.tbd
+language objective-c
+pass DeviceCheck.h
+
+library IOUSBHost /System/Library/Frameworks/IOUSBHost.framework/Versions/A/IOUSBHost System/Library/Frameworks/IOUSBHost.framework/IOUSBHost.tbd
+language objective-c
+pass IOUSBHost.h
+
+library CoreAudioKit /System/Library/Frameworks/CoreAudioKit.framework/Versions/A/CoreAudioKit System/Library/Frameworks/CoreAudioKit.framework/CoreAudioKit.tbd
+language objective-c
+pass CoreAudioKit.h
+
+library DiscRecordingUI /System/Library/Frameworks/DiscRecordingUI.framework/Versions/A/DiscRecordingUI System/Library/Frameworks/DiscRecordingUI.framework/DiscRecordingUI.tbd
+language objective-c
+pass DiscRecordingUI.h
+
+library InstallerPlugins /System/Library/Frameworks/InstallerPlugins.framework/Versions/A/InstallerPlugins System/Library/Frameworks/InstallerPlugins.framework/InstallerPlugins.tbd
+language objective-c
+pass InstallerPlugins.h
+
+library ExtensionKit /System/Library/Frameworks/ExtensionKit.framework/Versions/A/ExtensionKit System/Library/Frameworks/ExtensionKit.framework/ExtensionKit.tbd
+language objective-c
+pass ExtensionKit.h
+
+library BackgroundTasks /System/Library/Frameworks/BackgroundTasks.framework/Versions/A/BackgroundTasks System/Library/Frameworks/BackgroundTasks.framework/BackgroundTasks.tbd
+language objective-c
+pass BackgroundTasks.h
+
+library MailKit /System/Library/Frameworks/MailKit.framework/Versions/A/MailKit System/Library/Frameworks/MailKit.framework/MailKit.tbd
+language objective-c
+pass MailKit.h
+
+library MetalFX /System/Library/Frameworks/MetalFX.framework/Versions/A/MetalFX System/Library/Frameworks/MetalFX.framework/MetalFX.tbd
+language objective-c
+pass MetalFX.h
+
+library FileProviderUI /System/Library/Frameworks/FileProviderUI.framework/Versions/A/FileProviderUI System/Library/Frameworks/FileProviderUI.framework/FileProviderUI.tbd
+language objective-c
+pass FileProviderUI.h
+
+library UserNotificationsUI /System/Library/Frameworks/UserNotificationsUI.framework/Versions/A/UserNotificationsUI System/Library/Frameworks/UserNotificationsUI.framework/UserNotificationsUI.tbd
+language objective-c
+pass UserNotificationsUI.h
+
+library AutomaticAssessmentConfiguration /System/Library/Frameworks/AutomaticAssessmentConfiguration.framework/Versions/A/AutomaticAssessmentConfiguration System/Library/Frameworks/AutomaticAssessmentConfiguration.framework/AutomaticAssessmentConfiguration.tbd
+language objective-c
+pass AutomaticAssessmentConfiguration.h
+
+library DVDPlayback /System/Library/Frameworks/DVDPlayback.framework/Versions/A/DVDPlayback System/Library/Frameworks/DVDPlayback.framework/DVDPlayback.tbd
+pass DVDPlayback.h
+
+library LatentSemanticMapping /System/Library/Frameworks/LatentSemanticMapping.framework/Versions/A/LatentSemanticMapping System/Library/Frameworks/LatentSemanticMapping.framework/LatentSemanticMapping.tbd
+pass LatentSemanticMapping.h
+
+library libsbuf /usr/lib/libsbuf.dylib usr/lib/libsbuf.tbd
+pass libsbuf.h
+
+library libipsec /usr/lib/libipsec.A.dylib usr/lib/libipsec.A.tbd
+pass libipsec.h
+
+library libxar /usr/lib/libxar.1.dylib usr/lib/libxar.1.tbd
+pass libxar.h
+
+library libxslt /usr/lib/libxslt.1.dylib usr/lib/libxslt.1.tbd
+pass libxslt.h -iwithsysroot/usr/include/libxml2
+
+library libexslt /usr/lib/libexslt.0.dylib usr/lib/libexslt.0.tbd
+pass libexslt.h -iwithsysroot/usr/include/libxml2
+
+library libtidy /usr/lib/libtidy.A.dylib usr/lib/libtidy.A.tbd
+pass libtidy.h
+
+library libAppleArchive /usr/lib/libAppleArchive.dylib usr/lib/libAppleArchive.tbd
+pass libAppleArchive.h
+
+library KernelManagement /System/Library/Frameworks/KernelManagement.framework/Versions/A/KernelManagement System/Library/Frameworks/KernelManagement.framework/KernelManagement.tbd
+language objective-c
+pass KernelManagement.h
+
+library ReplayKit /System/Library/Frameworks/ReplayKit.framework/Versions/A/ReplayKit System/Library/Frameworks/ReplayKit.framework/ReplayKit.tbd
+language objective-c
+pass ReplayKit.h
+
+library InputMethodKit /System/Library/Frameworks/InputMethodKit.framework/Versions/A/InputMethodKit System/Library/Frameworks/InputMethodKit.framework/InputMethodKit.tbd
+language objective-c
+pass InputMethodKit.h
+
+library SyncServices /System/Library/Frameworks/SyncServices.framework/Versions/A/SyncServices System/Library/Frameworks/SyncServices.framework/SyncServices.tbd
+language objective-c
+pass SyncServices.h
+
+library libpcap /usr/lib/libpcap.A.dylib usr/lib/libpcap.A.tbd
+pass libpcap.h
+
+library libRosetta /usr/lib/libRosetta.dylib tools/sdkgen/own/libRosetta.tbd
+pass libRosetta.h
+
+library AdSupport /System/Library/Frameworks/AdSupport.framework/Versions/A/AdSupport System/Library/Frameworks/AdSupport.framework/AdSupport.tbd
+language objective-c
+pass AdSupport.h
+
+library AppTrackingTransparency /System/Library/Frameworks/AppTrackingTransparency.framework/Versions/A/AppTrackingTransparency System/Library/Frameworks/AppTrackingTransparency.framework/AppTrackingTransparency.tbd
+language objective-c
+pass AppTrackingTransparency.h
+
+library CalendarStore /System/Library/Frameworks/CalendarStore.framework/Versions/A/CalendarStore System/Library/Frameworks/CalendarStore.framework/CalendarStore.tbd
+language objective-c
+pass CalendarStore.h
+
+library ExecutionPolicy /System/Library/Frameworks/ExecutionPolicy.framework/Versions/A/ExecutionPolicy System/Library/Frameworks/ExecutionPolicy.framework/ExecutionPolicy.tbd
+language objective-c
+pass ExecutionPolicy.h
+
+library FinderSync /System/Library/Frameworks/FinderSync.framework/Versions/A/FinderSync System/Library/Frameworks/FinderSync.framework/FinderSync.tbd
+language objective-c
+pass FinderSync.h
+
+library InstantMessage /System/Library/Frameworks/InstantMessage.framework/Versions/A/InstantMessage System/Library/Frameworks/InstantMessage.framework/InstantMessage.tbd
+language objective-c
+pass InstantMessage.h
+
+library IntentsUI /System/Library/Frameworks/IntentsUI.framework/Versions/A/IntentsUI System/Library/Frameworks/IntentsUI.framework/IntentsUI.tbd
+language objective-c
+pass IntentsUI.h
+
+library MediaLibrary /System/Library/Frameworks/MediaLibrary.framework/Versions/A/MediaLibrary System/Library/Frameworks/MediaLibrary.framework/MediaLibrary.tbd
+language objective-c
+pass MediaLibrary.h
+
+library MultipeerConnectivity /System/Library/Frameworks/MultipeerConnectivity.framework/Versions/A/MultipeerConnectivity System/Library/Frameworks/MultipeerConnectivity.framework/MultipeerConnectivity.tbd
+language objective-c
+pass MultipeerConnectivity.h
+
+library NotificationCenter /System/Library/Frameworks/NotificationCenter.framework/Versions/A/NotificationCenter System/Library/Frameworks/NotificationCenter.framework/NotificationCenter.tbd
+language objective-c
+pass NotificationCenter.h
+
+library Social /System/Library/Frameworks/Social.framework/Versions/A/Social System/Library/Frameworks/Social.framework/Social.tbd
+language objective-c
+pass Social.h
