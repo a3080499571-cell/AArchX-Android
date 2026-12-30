@@ -42,6 +42,11 @@ extern int ocerz_android_mem_init(void);
 
 /* the core's signal path calls ocerez_engine_fault (from fex.h) before its own
    crash handling; we put the host's `fault` there when it gave one. */
+static void aax_log_trampoline(int level, const char *text, void *user)
+{
+    if (g_ctx.ops.log)
+        g_ctx.ops.log(level, text, user);
+}
 static int aax_fault_trampoline(int sig, siginfo_t *si, void *uc)
 {
     if (g_ctx.fault_cb)
@@ -85,6 +90,12 @@ int aax_create(const aax_host_ops *ops, int mode, uint64_t arena_lo,
     if (ops)
         g_ctx.ops = *ops;
     g_ctx.fault_cb = g_ctx.ops.fault;
+    if (g_ctx.ops.log) {
+        ocerz_log_hook = aax_log_trampoline;
+        ocerz_log_user = g_ctx.ops.user;
+    } else {
+        ocerz_log_hook = NULL;
+    }
     /* both slots are the core's own optional hooks (fex.h).  Save no old value:
        an embed host is the engine owner. */
     if (g_ctx.ops.fault)
@@ -110,6 +121,8 @@ int aax_set_host_ops(aax_context *ctx, const aax_host_ops *ops)
         return AAX_EINVAL;
     ctx->ops = *ops;
     ctx->fault_cb = ops->fault;
+    ocerz_log_hook = ops->log ? aax_log_trampoline : NULL;
+    ocerz_log_user = ops->user;
     ocerz_engine_fault = ops->fault ? aax_fault_trampoline : NULL;
     ocerz_engine_invalidate = ops->invalidate_host_code ? aax_invalidate_trampoline : NULL;
     return AAX_OK;
