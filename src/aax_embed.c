@@ -33,6 +33,13 @@ struct aax_context {
 
 static struct aax_context g_ctx;
 static int g_created;
+
+/* the core's own signal handlers, as installed by ocerz_vm_install_handlers;
+   aax_handle_fault forwards a host's fault to them (the core either fixes the
+   context and returns, or reports and exits). */
+static struct sigaction g_core_sa[6];
+static const int g_core_sigs[6] = { SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGSYS, SIGABRT };
+static int g_core_sa_ok;
 static OcerzVM g_vm;          /* the port's one VM; ocerz_vm_process() points at it */
 
 /* the android layer's host-symbol registration */
@@ -89,6 +96,18 @@ int aax_create(const aax_host_ops *ops, int mode, uint64_t arena_lo,
     g_vm.jit_plain_mem = 1;            /* plain first (adaptive / relaxed) */
     g_vm.jit_ordered_required = 0;
     ocerz_vm_install_handlers(&g_vm);
+    for (int i = 0; i < 6; i++)
+        g_core_sa[i].sa_sigaction = NULL;
+    g_core_sa_ok = 0;
+    for (int i = 0; i < 5; i++) {
+        struct sigaction cur;
+        memset(&cur, 0, sizeof cur);
+        if (sigaction(g_core_sigs[i], NULL, &cur) == 0) {
+            g_core_sa[i] = cur;
+            if (cur.sa_sigaction)
+                g_core_sa_ok = 1;
+        }
+    }
 
     memset(&g_ctx, 0, sizeof g_ctx);
     g_ctx.magic = AAX_MAGIC;
@@ -224,12 +243,27 @@ static int aax_host_fault_hook(int sig, siginfo_t *si, void *uc)
 }
 int aax_handle_fault(aax_context *ctx, int sig, void *siginfo, void *ucontext)
 {
-    /* Hand a host fault to the host's own `fault` hook, if it set one.  The
-       core's own path asks the same hook first through ocerez_engine_fault;
-       this entry is for a host that got the signal outside the core's handler. */
-    if (!ctx || ctx->magic != AAX_MAGIC || !ctx->fault_cb)
+    if (!ctx || ctx->magic != AAX_MAGIC)
         return 0;
-    return ctx->fault_cb(sig, siginfo, ucontext, ctx->ops.user);
+    /* The host's own handler got the signal first.  Two places to hand it on:
+       the host's `fault` hook (if it set one), then the core's handler that
+       ocerz_vm_install_handlers installed.  The core either fixes the context
+       and returns (1) or reports and exits. */
+    if (ctx->fault_cb && ctx->fault_cb(sig, siginfo, ucontext, ctx->ops.user))
+        return 1;
+    /* the core's handler needs a real siginfo and ucontext (it reads si_addr and
+       the registers); a call without them is only a probe */
+    if (!siginfo || !ucontext)
+        return 0;
+    if (g_core_sa_ok) {
+        for (int i = 0; i < 5; i++) {
+            if (g_core_sigs[i] == sig && g_core_sa[i].sa_sigaction) {
+                g_core_sa[i].sa_sigaction(sig, (siginfo_t *)siginfo, ucontext);
+                return 1;
+            }
+        }
+    }
+    return 0;
 }
 
 void aax_thread_detach(void)
