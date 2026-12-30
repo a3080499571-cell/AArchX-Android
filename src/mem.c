@@ -2637,6 +2637,41 @@ int ocerz_mem_overlaps(uint64_t gaddr, uint64_t len)
     return 0;
 }
 
+#if !defined(__APPLE__)
+/* On Linux/Android there is no mach_vm_region: read the mapping from
+   /proc/self/maps.  The answer is the same shape: low bits PROT_READ (1),
+   PROT_WRITE (2), PROT_EXEC (4), with ~0u when the address is not mapped. */
+static unsigned host_region_prot_linux(uint64_t h, uint64_t *base, uint64_t *size)
+{
+    FILE *f = fopen("/proc/self/maps", "r");
+    if (!f)
+        return ~0u;
+    char line[512];
+    unsigned prot = ~0u;
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long lo = 0, hi = 0;
+        char perms[8] = { 0 };
+        if (sscanf(line, "%llx-%llx %7s", &lo, &hi, perms) != 3)
+            continue;
+        if (h < lo || h >= hi)
+            continue;
+        prot = 0;
+        if (perms[0] == 'r') prot |= 1;
+        if (perms[1] == 'w') prot |= 2;
+        if (perms[2] == 'x') prot |= 4;
+        if (base) *base = (uint64_t)lo;
+        if (size) *size = (uint64_t)(hi - lo);
+        break;
+    }
+    fclose(f);
+    return prot;
+}
+
+unsigned ocerz_host_region_prot(uint64_t gaddr, uint64_t *base, uint64_t *size)
+{
+    return host_region_prot_linux((uint64_t)(uintptr_t)ocerz_g2h(gaddr), base, size);
+}
+#else
 unsigned ocerz_host_region_prot(uint64_t gaddr, uint64_t *base, uint64_t *size)
 {
     mach_vm_address_t a = (mach_vm_address_t)(uintptr_t)ocerz_g2h(gaddr);
@@ -2653,3 +2688,4 @@ unsigned ocerz_host_region_prot(uint64_t gaddr, uint64_t *base, uint64_t *size)
     if (size) *size = (uint64_t)sz;
     return (unsigned)(info.protection & 0xff) | ((unsigned)(info.max_protection & 0xff) << 8);
 }
+#endif
