@@ -1375,6 +1375,7 @@ int ocerz_abi_perform_borrowed(const OcerzAbiSig *sig, const void *fn, OcerzCPU 
 typedef struct AbiShape {
     struct AbiShape *next;
     OcerzAbiSig sig;
+    int has_long_double;   /* notation contains 'D' (the callback path refuses it) */
     char notation[];
 } AbiShape;
 
@@ -1440,6 +1441,7 @@ static const AbiShape *abi_shape_locked(uint64_t guest_fn, const char *notation,
         return NULL;
     }
     memcpy(made->notation, notation, len + 1);
+    made->has_long_double = strchr(made->notation, 'D') != NULL;
     if (ocerz_abi_parse(made->notation, &made->sig) != OCERZ_OK) {
         OCERZ_LOG("abi: callback %#llx is declared %s, which does not parse\n",
                   (unsigned long long)guest_fn, notation);
@@ -1770,7 +1772,7 @@ static void abi_callback_dispatch(unsigned slot, const uint64_t *x, const uint64
     const OcerzAbiSig *sig = &e->shape->sig;
     const char *notation = e->shape->notation;
 
-    if (strchr(notation, 'D')) {
+    if (e->shape->has_long_double) {
         fprintf(stderr, "ocerz: abi: native code called guest function %#llx (callback slot %u, %s), and a long"
                         " double does not cross in that direction\n",
                 (unsigned long long)e->guest_fn, slot, notation);
@@ -1806,7 +1808,12 @@ static void abi_callback_dispatch(unsigned slot, const uint64_t *x, const uint64
     }
 
     OcerzGuestCall call;
-    memset(&call, 0, sizeof call);
+    /* Only gpr[] and xmm[] are read without being written first (the stack words
+       are read for nstack entries only), so clear those instead of the whole
+       288-byte structure. */
+    memset(call.gpr, 0, sizeof call.gpr);
+    memset(call.xmm, 0, sizeof call.xmm);
+    call.nstack = 0;
     uint64_t owned[OCERZ_ABI_MAX_ARGS];
     int nowned = 0;
 
