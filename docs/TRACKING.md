@@ -1,8 +1,10 @@
 # 移植跟踪文档（Port tracking / hand-off）
 
-> 公开版（对外）。内部那份在工作区 `/root/workspace/AArchX-Android-TRACKING.md`（同内容）。
+> **这是给 AI 自己看的记忆文件**（工作区根目录，每次会话都会读）。不是给外人的介绍文档 ——
+> 对外的那份在仓库里是 `a3080499571-cell/AArchX-Android` 的 `docs/TRACKING.md`（同内容，可公开）。
+> 每次做完实质性工作，**两份都更新**（先改这里，再同步到仓库）。
 >
-> 最后更新：2026-12-30
+> 最后更新：2026-12-30（里程碑 126）
 
 ## 0. 一句话
 
@@ -39,6 +41,7 @@
 | 1（本仓库） | **建仓库**：android-port 全树 + LICENSE/NOTICE/THIRD_PARTY_NOTICES/docs/android.md/docs/android-status.md；剔除 `tests/unit/bin`(99MB)、`ocerz.zip`、`bench-out`；.gitignore 补构建产物 | ✅ 2026-12-30 |
 | 10 | **Android unit runner + host_region_prot Linux 实现（PR #8 已合并，main `5cfcd579f34a`）**：`tests/run_unit_android.sh`（动态链接，因为静态链接 dladdr 恒失败 → is_guest_code 判错；skip 15 个 macOS-only + 3 个 Apple ABI 假设的）→ **17 pass, 0 fail, 19 skip**。**真修复**：`ocerz_host_region_prot()` 在非 Apple 改用 `/proc/self/maps`（原来调 `mach_vm_region` stub 返回 -1）→ `test_mem` 2728 checks 通过。 | ✅ 2026-12-30 |
 | 9 | **docs/android.md 加 Embed API 一节；全量跑 tests/unit（36 个）找 bug** | ✅ 2026-12-30 |
+| 9 | **回调路径微优化（PR #9 已合并，main `e2cae783bbb9`）**：① `pthread_threadid_np`/gettid 每回调一次 syscall（手机 146–180 ns）→ 改每线程缓存一次（`t_host_tid`，fork child 清）② `host_kport`（Android 恒 0）的两次 `g_cpus_lock` 往返 → 仅 kport 非零才做。手机交错 A/B（N=200000，4 对）：改前 444.5/459.6/464.8/521.4 ns，改后 393.4/354.5/381.0/342.2 ns → min 342 vs 445（≈ −23%）。8 个 unit 测试仍过。 | ✅ 2026-12-30 |
 | 8 | **`aax_handle_fault` 真的接管（PR #7 已合并，main `08b2afaf50a1`）**：宿主自己 handler 收到 SIGSEGV/SIGBUS/SIGILL/SIGTRAP/SIGSYS 时，先调宿主 `fault` 钩子（返回 1=已处理），否则转给 core 的 handler（create 时捕获）；无 siginfo/ucontext 的调用只是探测、不进 core。新测试 `test_aax_embed_fault`。**4 件预备活全部完成（多 context 永久不做）**。 | ✅ 2026-12-30 |
 | 7 | **IDENTITY 地址模式真实现（PR #6 已合并，main `c15c9e4e1d1e`）**：`aax_create(AAX_MODE_IDENTITY, lo, size)` → `ocerz_mem_init_identity_at(lo,size)`（guest==host、`ocerz_guest_base=0`）；补 TSO 默认（`jit_plain_mem=1`）。**修正 API 语义**：`aax_guest_map` = commit（`ocerz_map_fixed`）、`aax_guest_pages` = 改保护（`ocerz_protect`）；未 commit 的 identity 区间 protect 会返回 -6。新测试 `test_aax_embed_identity` 通过；10 个 unit 测试全过。 | ✅ 2026-12-30 |
 | 6 | **log 钩子（PR #5 已合并，main `7789f121918e`）**：`types.h` 加 `ocerz_log_hook` + `ocerz_log_emit(level, fmt, ...)`，`OCERZ_LOG/TRACE/FATAL` 三个宏都走它（无钩子时回落 vfprintf stderr）；`globals.c` 实现；`aax_embed.c` 从 `aax_host_ops.log` 挂钩（`aax_set_host_ops` 可重设）。9 个 unit 测试全过，全部核心源可编译。**4 个钩子（log/protect/invalidate/fault）现在都真接上了**。 | ✅ 2026-12-30 |
