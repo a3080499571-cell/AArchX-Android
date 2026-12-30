@@ -76,10 +76,18 @@ int aax_create(const aax_host_ops *ops, int mode, uint64_t arena_lo,
     if (mode == AAX_MODE_ARENA) {
         if (ocerz_mem_init(arena_lo, arena_lo + arena_size) != 0)
             return AAX_ENOMEM;
+    } else {
+        /* IDENTITY: guest addresses are host addresses (ocerz_guest_base = 0).
+           The host said which range it has mapped; the core records it as the
+           guest arena without moving anything. */
+        if (ocerz_mem_init_identity_at(arena_lo, arena_size) != 0)
+            return AAX_ENOMEM;
     }
     memset(&g_vm, 0, sizeof g_vm);
     if (ocerz_vm_init(&g_vm) != 0)
         return AAX_ENOMEM;
+    g_vm.jit_plain_mem = 1;            /* plain first (adaptive / relaxed) */
+    g_vm.jit_ordered_required = 0;
     ocerz_vm_install_handlers(&g_vm);
 
     memset(&g_ctx, 0, sizeof g_ctx);
@@ -142,7 +150,12 @@ int aax_guest_pages(aax_context *ctx, uint64_t addr, size_t len, int prot)
 
 int aax_guest_map(aax_context *ctx, uint64_t addr, size_t len, int prot)
 {
-    return aax_guest_pages(ctx, addr, len, prot);
+    /* commit (or re-commit) a range: this is what the guest's mmap does, and it
+       is the one that creates the page slots a later aax_guest_pages/protect can
+       change. */
+    if (!ctx || ctx->magic != AAX_MAGIC || !len)
+        return AAX_EINVAL;
+    return ocerz_map_fixed(addr, (uint64_t)len, prot) == 0 ? AAX_OK : AAX_EINVAL;
 }
 
 int aax_host_function_add(aax_context *ctx, const char *name, const void *fn,
