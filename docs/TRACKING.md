@@ -122,6 +122,21 @@ adb -s 127.0.0.1:4673 shell "cd /data/local/tmp && ./core_test ./core_guest"    
 adb -s 127.0.0.1:4673 shell "cd /data/local/tmp && ./core_test ./core_guest 9"    # speeds 段
 ```
 
+## 5b. 测试跑过的结果（2026-12-30，本机 aarch64 + clang aarch64-linux-gnu）
+
+**CI 的 smoke 套件（照 `.github/workflows/android-compile.yml` 的 `linux-arm-run`）**：
+- 编 `libocerz.so`（SRCS + leaf.s/abicall.s 转 ELF）
+- **69 个 Android smoke 测试全过**（run_hello / test_tso ×3 / test_tso_mt ×2 / run_thr / test_bridge / test_imports / test_bulk / test_objc* / test_mmap / test_io / test_ptr2 / test_objc_forward / test_objc_sig / test_dylib_* / test_vararg / test_va1 / test_ld / test_objc_class / test_objc_cat / test_objc_load / test_objc_fpret / test_objc_superstret / test_initfunc / test_lcmain / test_commpage / test_mmapfile / test_dirent / test_socket / test_sig / test_syscalls2–15 / test_mmapwr / test_sysctl2 / test_kevent64 / test_machtrap / test_kqueue / test_rpath / test_objc_super / test_objc_stret / test_block / test_rebase_dylib / test_chained / test_objc_hostsig / test_exit_main / test_exc_term / test_exc_foreign / test_exc / test_multi_run / test_arg6 / test_tls / test_cache）
+- 没跑：test_many_imports（要先 `ld64.lld` 构建 x86_many_imp）
+
+**unit 测试（32 个，本地 glibc）**：
+- 编译失败 12 个（缺 macOS 头：`mach/mach.h`、`mach-o/loader.h`、`Block.h`、`CoreGraphics`、`libkern/OSCacheControl.h`）→ 环境
+- link 失败 3 个（缺 `ocerz_cache_dir`/`ocerz_ldt_install` → 这些模块不在 build-android.sh 的 SRCS 里）→ 环境
+- 16 个通过；**5 个失败（在未打补丁的基线上一模一样，不是我们的回归）**：`test_callback`（34 checks fail，bank full 时 qsort 未排序）、`test_jit_hwtso`、`test_jit_order_transition`、`test_mem`（host_region_prot）、`test_shared_map`（13 checks fail）
+- **CI 根本不跑 unit 测试**（grep 岗位里没有 `tests/unit`），所以这些失败不进 CI 结果
+
+**embed 的新测试**：test_aax_embed / test_aax_embed_hooks / test_aax_embed_identity / test_aax_embed_fault 全过。
+
 ## 6. 关键决定（决策记录）
 
 - **A vs B（2026-12-30）**：选 **A** —— 以现有 `android-port` 为基线，不立刻 merge 上游 `mont127/AArchX main` 的 85 个提交。
