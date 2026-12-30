@@ -37,6 +37,7 @@
 | 1–35 | Phase 1：Android 编译通过（`android_compat.h`）、NDK/bionic、`libocerz.so` 链接；x86_64 Mach-O 加载 + 执行；syscall（文件/目录/网络/信号/线程/时间/fcntl/ioctl/poll/kqueue→epoll、Mach trap）；TSO 三档；ABI 桥；导入绑定（间接符号表、chained fixups、classic rebase）；数据符号；`LC_LOAD_DYLIB`（@rpath + 递归依赖）；`LC_MAIN` 入口；commpage；C++ 静态构造器；签名层（类型推导/结构体/回调/变参/long double）；ObjC 消息桥（msgSend/super/stret/fpret/类注册/category/protocol/`+load`/block）；C++/ObjC 异常（Itanium unwinder）；磁盘翻译缓存 | ✅（细节见 `docs/android-status.md`） |
 | 36–72 | 三端验证（本机 proot / 云端 arm64 CI / VMOS Android 15 真机）；BiNit 全量 1,687,916 条 FAIL 0；bintests 57/57；FOCACCIA 374 语料；diff64 1,623,601 条 DIFF 0；PSC 64 列、PSC 池泄漏修复、superblock 嵌套布局（默认关） | ✅ |
 | 1（本仓库） | **建仓库**：android-port 全树 + LICENSE/NOTICE/THIRD_PARTY_NOTICES/docs/android.md/docs/android-status.md；剔除 `tests/unit/bin`(99MB)、`ocerz.zip`、`bench-out`；.gitignore 补构建产物 | ✅ 2026-12-30 |
+| 9 | **docs/android.md 加 Embed API 一节；全量跑 tests/unit（36 个）找 bug** | ✅ 2026-12-30 |
 | 8 | **`aax_handle_fault` 真的接管（PR #7 已合并，main `08b2afaf50a1`）**：宿主自己 handler 收到 SIGSEGV/SIGBUS/SIGILL/SIGTRAP/SIGSYS 时，先调宿主 `fault` 钩子（返回 1=已处理），否则转给 core 的 handler（create 时捕获）；无 siginfo/ucontext 的调用只是探测、不进 core。新测试 `test_aax_embed_fault`。**4 件预备活全部完成（多 context 永久不做）**。 | ✅ 2026-12-30 |
 | 7 | **IDENTITY 地址模式真实现（PR #6 已合并，main `c15c9e4e1d1e`）**：`aax_create(AAX_MODE_IDENTITY, lo, size)` → `ocerz_mem_init_identity_at(lo,size)`（guest==host、`ocerz_guest_base=0`）；补 TSO 默认（`jit_plain_mem=1`）。**修正 API 语义**：`aax_guest_map` = commit（`ocerz_map_fixed`）、`aax_guest_pages` = 改保护（`ocerz_protect`）；未 commit 的 identity 区间 protect 会返回 -6。新测试 `test_aax_embed_identity` 通过；10 个 unit 测试全过。 | ✅ 2026-12-30 |
 | 6 | **log 钩子（PR #5 已合并，main `7789f121918e`）**：`types.h` 加 `ocerz_log_hook` + `ocerz_log_emit(level, fmt, ...)`，`OCERZ_LOG/TRACE/FATAL` 三个宏都走它（无钩子时回落 vfprintf stderr）；`globals.c` 实现；`aax_embed.c` 从 `aax_host_ops.log` 挂钩（`aax_set_host_ops` 可重设）。9 个 unit 测试全过，全部核心源可编译。**4 个钩子（log/protect/invalidate/fault）现在都真接上了**。 | ✅ 2026-12-30 |
@@ -157,3 +158,14 @@ adb -s 127.0.0.1:4673 shell "cd /data/local/tmp && ./core_test ./core_guest 9"  
 - **数据集地址 0x6666_0000_0000 在 38/39 位 VA 设备映射不了**：要整块 arena 映射 + `ocerz_guest_base` 平移（不是逐窗口搬地址——会破坏 RIP 相对寻址）
 - **`tests/unit/bin` 是 99 MB 的构建产物**，不要进仓库
 - **`THIRD_PARTY_NOTICES` 的修改文件清单用 GitHub compare API 算**，别凭记忆列（当时凭记忆列错过 16 个）
+
+
+## 附：tests/unit 全量跑的结果（2026-12-30，glibc aarch64 host，clang 交叉）
+
+36 个 test_*.c → **14 pass / 5 fail / 12 编译失败 / 4 链接失败**（明细见仓库 `docs/unit-test-status.md`）。
+
+- pass：4 个 aax_embed + chain_concurrency、corpus、decode×3、ext、interp、jit_exit、jit_psc_invalidate、jit_rbp_plain、leaf、sse
+- **5 个 fail（`test_callback` 34、`test_mem` 5、`test_jit_hwtso`、`test_jit_order_transition`、`test_shared_map` 13）在基线 `a3c03b6` 上同样失败、计数一致 —— 非我们引入**；原因：`ocerz_abi_is_guest_code` 在 glibc 上把可执行文件当 guest（identity arena 落在 0x58xxxx）、`mach_vm_region` 是 stub、硬件 TSO 路径、ordered 转换、shared-map 的 Mach 路径
+- 12 个编不过：macOS 头（mach/*、Block.h、libkern/OSCacheControl.h、CoreGraphics）
+- 4 个链不上：缺 macOS-only 模块（ocerz_cache_*、ocerz_ldt_*）
+- **没有发现新的真 bug**（即没有由 #2–#7 引入的回归）
