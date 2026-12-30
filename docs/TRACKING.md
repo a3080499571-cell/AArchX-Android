@@ -1,7 +1,6 @@
 # 移植跟踪文档（Port tracking / hand-off）
 
-> 这份文件是 **AArchX → Android 移植项目**的记忆：做到哪了、做过什么、怎么复现、下一步做什么。
-> 每次做完实质性工作就追加一条里程碑。上下文丢了、人换了、隔了几个月回来，从这份文件开始读。
+> 公开版（对外）。内部那份在工作区 `/root/workspace/AArchX-Android-TRACKING.md`（同内容）。
 >
 > 最后更新：2026-12-30
 
@@ -38,6 +37,7 @@
 | 1–35 | Phase 1：Android 编译通过（`android_compat.h`）、NDK/bionic、`libocerz.so` 链接；x86_64 Mach-O 加载 + 执行；syscall（文件/目录/网络/信号/线程/时间/fcntl/ioctl/poll/kqueue→epoll、Mach trap）；TSO 三档；ABI 桥；导入绑定（间接符号表、chained fixups、classic rebase）；数据符号；`LC_LOAD_DYLIB`（@rpath + 递归依赖）；`LC_MAIN` 入口；commpage；C++ 静态构造器；签名层（类型推导/结构体/回调/变参/long double）；ObjC 消息桥（msgSend/super/stret/fpret/类注册/category/protocol/`+load`/block）；C++/ObjC 异常（Itanium unwinder）；磁盘翻译缓存 | ✅（细节见 `docs/android-status.md`） |
 | 36–72 | 三端验证（本机 proot / 云端 arm64 CI / VMOS Android 15 真机）；BiNit 全量 1,687,916 条 FAIL 0；bintests 57/57；FOCACCIA 374 语料；diff64 1,623,601 条 DIFF 0；PSC 64 列、PSC 池泄漏修复、superblock 嵌套布局（默认关） | ✅ |
 | 1（本仓库） | **建仓库**：android-port 全树 + LICENSE/NOTICE/THIRD_PARTY_NOTICES/docs/android.md/docs/android-status.md；剔除 `tests/unit/bin`(99MB)、`ocerz.zip`、`bench-out`；.gitignore 补构建产物 | ✅ 2026-12-30 |
+| 3 | **上游同步彩排第 1 步**：cherry-pick `mont127/AArchX dcc8f42`（x86 `enter` 指令：decode/interp/flags_live/jit，82 行）→ 干净应用，编过，7 个 unit 测试仍 OK → PR #2 合并，main `309d32aafb03` | ✅ 2026-12-30 |
 | 2 | **PR #1（已合并）**：`69ad438` jit per-thread 单条块缓存（`ocerz_jit_step` 跳过 `cache_lookup` 哈希/桶链，带 key+`g_flush_gen`+`ocerz_jit_retire_count` 校验）；`d3699bb` abi 优化（`AbiShape.has_long_double` 缓存 `strchr('D')`；`OcerzGuestCall` 只清 gpr+xmm 112B 而非 288B） | ✅ main `b9754f9ae06e` |
 
 ## 3. 在 Machlator 那边提的 PR（作者 K1rAQu，都 open）
