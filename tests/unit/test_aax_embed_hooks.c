@@ -5,6 +5,7 @@
 #include "ocerz/jit.h"
 #include "ocerz/vm.h"
 #include "ocerz/cpu.h"
+#include "ocerz/types.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -14,11 +15,13 @@
 static int failed;
 #define CHECK(c, ...) do { if (!(c)) { failed++; fprintf(stderr, "FAIL: "); fprintf(stderr, __VA_ARGS__); fprintf(stderr, "\n"); } } while (0)
 
-static int n_protect, n_invalidate, n_fault;
+static int n_protect, n_invalidate, n_fault, n_log;
 static int host_protect(uint64_t a, size_t n, int prot, void *user)
 { (void)user; n_protect++; (void)a; (void)n; (void)prot; return 0; }
 static void host_invalidate(uint64_t a, size_t n, void *user)
 { (void)user; (void)a; (void)n; n_invalidate++; }
+static void host_log(int level, const char *text, void *user)
+{ (void)level; (void)text; (void)user; n_log++; }
 static int host_fault(int sig, void *si, void *uc, void *user)
 { (void)user; (void)si; (void)uc; if (sig == SIGSEGV) n_fault++; return 0; }
 
@@ -29,6 +32,7 @@ int main(void)
     memset(&ops, 0, sizeof ops);
     ops.abi_version = AAX_ABI_VERSION;
     ops.struct_size = (uint32_t)sizeof ops;
+    ops.log = host_log;
     ops.protect_guest_code = host_protect;
     ops.invalidate_host_code = host_invalidate;
     ops.fault = host_fault;
@@ -49,6 +53,10 @@ int main(void)
 
     CHECK(aax_handle_fault(ctx, SIGSEGV, NULL, NULL) == 0, "aax_handle_fault result");
     CHECK(n_fault == 1, "fault hook called %d times, want 1", n_fault);
+
+    ocerz_verbose = 1;
+    OCERZ_LOG("embed log hook test %d\n", 7);
+    CHECK(n_log == 1, "log hook called %d times, want 1", n_log);
 
     aax_destroy(ctx);
     printf("test_aax_embed_hooks: %s\n", failed ? "FAILED" : "OK");

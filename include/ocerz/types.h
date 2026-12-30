@@ -48,8 +48,17 @@ static inline FILE *ocerz_stderr_stream(void) { return ocerz_stderr ? ocerz_stde
 #undef stderr
 #define stderr ocerz_stderr_stream()
 
-#define OCERZ_LOG(...) do { if (ocerz_verbose >= 1) fprintf(stderr, "ocerz: " __VA_ARGS__); } while (0)
-#define OCERZ_TRACE(...) do { if (ocerz_verbose >= 2) fprintf(stderr, "ocerz: " __VA_ARGS__); } while (0)
-#define OCERZ_FATAL(...) do { fprintf(stderr, "ocerz: fatal: " __VA_ARGS__); } while (0)
+/* A host may take the core's own diagnostics through a callback instead of
+   stderr: ocerez_log_hook(level, text, user).  level 1 = LOG, 2 = TRACE,
+   3 = FATAL.  The text is already formatted (with the "ocerz: " prefix).
+   NULL (the default) keeps the old behaviour: fprintf to ocerez_stderr. */
+extern void (*ocerz_log_hook)(int level, const char *text, void *user);
+extern void *ocerz_log_user;
+
+void ocerz_log_emit(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+#define OCERZ_LOG(...) do { if (ocerz_verbose >= 1) ocerz_log_emit(1, "ocerz: " __VA_ARGS__); } while (0)
+#define OCERZ_TRACE(...) do { if (ocerz_verbose >= 2) ocerz_log_emit(2, "ocerz: " __VA_ARGS__); } while (0)
+#define OCERZ_FATAL(...) do { ocerz_log_emit(3, "ocerz: fatal: " __VA_ARGS__); } while (0)
 
 #endif
