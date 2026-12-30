@@ -1,0 +1,22 @@
+library /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+sdk macos 27.0
+exports 16755
+fn 117
+data 1548
+var 0
+special 4
+stub no-declaration 7338
+stub override 3
+stub struct-callback 4
+omit no-declaration-missing 927
+omit objc-ivar 98
+omit swift 6716
+host-missing 0
+objc-classes 398
+objc-eh-types 0
+objc-ivars 98
+ld-pseudo-skipped 25801
+overrides 7
+override-shapes 0
+override-structs 0
+override-opaque 0

@@ -1,0 +1,1898 @@
+# Records that replace what tools/sdkgen's rules would write, in the database's
+# own syntax: special, var, data, stub and fn records for one export each, and
+# the shape and struct records that let a structure of callbacks cross.  Two
+# kinds exist only here.  omit <export> leaves the export out of the database,
+# so a guest importing it fails to bind with 71 and the name.  opaque <record>
+# names a structure the guest never builds itself: the rule that refuses a
+# pointer to a structure holding function pointers ignores it, because the
+# function pointers in it were put there by native code, while the layout rule
+# still holds it to the same size, alignment and field offsets on both
+# architectures.  A record applies to the library named by the library line
+# above it.  A stub may name its exports with a fnmatch pattern, which only
+# reaches exports the rules would have made fn or stub, never a variable; a
+# stub that names one export exactly also covers that export's $-suffixed
+# variants, such as _sigsuspend$NOCANCEL.  An exact name beats a pattern, so a
+# special for one member of a family survives a stub that names the rest.  A
+# record that matches nothing in its library stops the generator, so a name
+# that leaves the SDK is noticed rather than kept.
+#
+# AudioComponentRegister is special in AudioToolbox and AudioUnit: its factory
+# returns a table of guest functions the generic converter cannot carry, so the
+# handler builds the host table and converts each selector's method when Lookup
+# asks for it (src/bridge.c).
+#
+# inplace <export> <argpos> <offset> <signature> is for a structure the guest
+# owns and the native function works in, a compression stream above all: zlib
+# reads its input and writes its progress in the z_stream the caller holds, so
+# the structure cannot be copied as a shape is, and two of its words are the
+# caller's allocation functions.  The record names one such word, which the
+# bridge converts where it lies for the length of the call and puts back
+# afterwards unless the native function stored something of its own there, as
+# zlib does when it finds the word empty.  It also lifts the rule that would
+# have stubbed the export for taking such a structure.
+#
+# ---- format veneers ----
+# A variadic function cannot cross by signature: Apple's arm64 passes every
+# variadic argument on the stack while x86-64 passes the first ones in
+# registers, and nothing in the declaration says how many there are or of which
+# class.  A formatting function says it anyway, in its format string.  So the
+# few that programs call all the time are special records whose handlers ocerz
+# implements as format veneers: the handler reads the format string out of
+# guest memory, walks its conversions to learn the class of each argument that
+# follows, gathers them from the x86 registers and stack in that order, and
+# makes the native call with them where arm64 wants them.  The group is printf,
+# fprintf, sprintf, snprintf, asprintf, dprintf, syslog, warn, warnx, the wide
+# swprintf, wprintf and fwprintf, whose format is read a wchar_t at a time, and
+# the fortified __sprintf_chk and __snprintf_chk in libSystem, asl_log, which
+# the Swift runtime reports its fatal errors with after writing them to stderr,
+# so that a Swift program stops with its own message rather than at a stub,
+# CFStringCreateWithFormat and
+# CFStringAppendFormat in CoreFoundation, and NSLog in Foundation, whose %@
+# conversions are object pointers like any other.  Every other variadic
+# function, and every v form taking a va_list, stays a stub, apart from the few
+# whose ellipsis stands for one fixed argument, which the libSystem section
+# below makes special records of their own.
+#
+# ---- libSystem ----
+# Exports ocerz answers itself.  exit and abort end the guest, not the host
+# thread; __stack_chk_fail reports the overrun; __tlv_bootstrap returns the
+# guest's own thread-local storage and must keep every register but rax; the
+# signal calls work on the guest's handler table, masks and alternate stacks,
+# which the host's never see.  ___stack_chk_guard is a slot of the image's own
+# with a random canary.  ___chkstk_darwin is the stack probe clang calls from a
+# function with a frame larger than a page, with the size in rax and every
+# register to come back unchanged; guest stacks are mapped whole, so its
+# handler only returns.  Current clang imports it as ____chkstk_darwin, one
+# underscore longer, which libSystem exports beside the older spelling.  exit
+# takes the exit handler, which calls the host's exit while the guest is still
+# running, so the guest's atexit handlers run as the callbacks they are.  _exit
+# and _Exit end the process without atexit handlers, and native ones would end
+# it without ocerz's own exit path either, so they take exit_now, which ends
+# the process with the status and flushes nothing; quick_exit would have to run
+# at_quick_exit handlers first, which neither handler does, so it names itself
+# instead.
+#
+# Stdio.  A FILE is a struct __sFILE that only native fopen, fdopen, funopen and
+# their relatives create, and the _close, _read, _seek and _write pointers in
+# it are native code or, for funopen, callbacks that crossed as ordinary c
+# arguments.  So __sFILE is opaque.  Its layout still has to agree, and does,
+# because the x86 getc and putc macros read _p, _r and _w out of the native
+# FILE inline.
+#
+# Writable variables that native code calls through.  vprintf_stderr_func is the
+# function Mach's fprintf_stderr writes its error messages with, and mach_init.h
+# invites applications to point it at their own; a guest that does would have
+# native code jump to x86, so it is left out.  _DefaultRuneLocale is the only
+# other variable the SDK declares writably with a function pointer in its type,
+# its __sgetrune and __sputrune words, and it stays a native data export: x86
+# ctype macros read __runetype out of it inline, so leaving it out would refuse
+# every program that calls isspace, and nothing but native setlocale ever writes
+# it.
+#
+# Fortified string calls.  A compiler that knows a buffer's size calls
+# __memcpy_chk and its siblings instead of memcpy, but the SDK only declares
+# the builtins that expand to them, so no header gives a signature; these are
+# the builtins' own, the plain function's arguments plus the destination size.
+# __bzero is libsystem_platform's entry for bzero, at the same address.  It is
+# declared void, but on x86_64 it shares its body with memset and leaves the
+# destination in rax, and compiled code relies on that: clang turns a function
+# that clears a buffer and returns it into a tail call to __bzero and lets the
+# callee's rax be the result.  A crossing under v(pL) writes no result, so the
+# caller read whatever rax last held.  bzero and __bzero are therefore special,
+# and their handler answers the destination.
+#
+# Process creation and replacement: fork, vfork and forkpty would duplicate
+# ocerz's translator state with no guest-side bookkeeping, and the exec family,
+# posix_spawn and everything that configures it, system, popen and pclose,
+# daemon and wordexp, which runs a shell, would start an x86 image with no
+# translator under it.  ocerz has to launch those through itself.
+#
+# Thread cancellation: the host's pthread_cancel would cancel a thread wherever
+# the host next makes a cancellation point, inside ocerz's translator as soon
+# as inside a call the guest made, and would then call the x86 cleanup handlers
+# on the thread's list.  So pthread_cancel, pthread_setcancelstate,
+# pthread_setcanceltype and pthread_testcancel are special: the guest's cancel
+# state is kept per thread, the host's stays disabled outside a bridged call
+# that waits in the kernel, and the guest's handlers run as guest code
+# (sysbridge.c, "Thread cancellation").  Qt's threads call pthread_testcancel,
+# and its stub stopped ClipGrab in native mode.  dispatch_main is special instead: the real
+# one ends the main thread and hands the main queue to the thread pool, and in
+# ocerz the main thread is the one the process belongs to, so the handler runs
+# the native main run loop there for good, which drains the main queue the way
+# an application's does.  __tlv_atexit and __tlv_exit belong to the thread-local
+# storage ocerz keeps for the guest, not to host dyld's.
+#
+# Private entry points.  The compiler's out-of-line atomics, the guarded file
+# descriptor calls Chromium wraps every descriptor in, the responsibility and
+# sandbox calls, __mac_syscall, which sandbox and quarantine queries end in,
+# proc_get_wakemon_params, csr_check and csr_get_active_config, the __ulock
+# pair Chromium's locks wait in and __ulock_wait2, which Wine's ntdll.so waits
+# in (the waits are specials, so a guest signal can interrupt them),
+# bootstrap_register2, which wineserver publishes its port with,
+# mach_msg2_trap and mach_msg2_internal, which msync in Wine finds with dlsym
+# and whose packed 64-bit arguments mean the same on both sides,
+# recvmsg_x and sendmsg_x, the voucher and
+# recursive-lock calls the Swift Concurrency runtime makes,
+# os_unfair_lock_lock_with_options, which Chromium weak-imports and calls
+# whenever it binds, rootless_restricted_environment, the os_variant queries,
+# _os_feature_enabled_impl and _os_feature_enabled_simple_impl, whose third
+# argument is the answer for a feature the system does not list (Apple's own
+# Swift runtime asks it, src/cacheguest.c), libdispatch's _dispatch_is_multithreaded,
+# _dispatch_is_fork_of_multithreaded_parent and dispatch_source_cancel_and_wait,
+# which sqlite3 calls, and the _qtn_file calls Apple's open-source unzip and
+# bsdtar make, are in no SDK header, so the rules can only stub them, but their
+# signatures are fixed and public in Apple's open sources, and they cross under
+# those.  So does xpc_copy_entitlement_for_self, which takes the entitlement's
+# name, as WebKit's open source declares it, and answers for ocerz's process,
+# the one the guest runs in.  sandbox_check is variadic with at most one pointer
+# after its filter type, and abort_report_np takes a format; each has a
+# handler.  sandbox_init, sandbox_init_with_parameters, libsandbox's
+# sandbox_apply and __sandbox_ms, which Chromium calls itself to apply a profile
+# its browser process compiled, confine ocerz along with the guest, and a
+# profile that denies reading outside the program's own files denies ocerz its
+# databases, so their handlers load every database before the native call is
+# made.  The exception-port calls are recorded and answered with success and no
+# previous handlers, never installed: a fault in translated code has to reach
+# ocerz's own handler, which a port set on the task would take first.
+# mach_vm_map and mach_vm_remap, and their vm_ spellings, reach the host kernel:
+# native mode runs in the identity map, where an address the kernel chooses is
+# one the guest can use, and a fixed address first loses whatever translations
+# were made from it.  IOKit still exports the SCDynamicStore and SCPreferences
+# calls it held before SystemConfiguration took them, and a program linked
+# against an old SDK binds them there: IOKit's header pass reads
+# SystemConfiguration's headers so they cross under the same signatures, and the
+# store's context structure is recorded for IOKit as well.
+#
+# Thread-specific data.  On x86_64 macOS pthread_getspecific is one instruction,
+# a load from gs at eight times the key, and compilers and libraries inline it:
+# Chromium reads its thread-local slots that way eighty times over.  A key made
+# by the host's pthread_key_create names a slot in the host thread's storage,
+# which no gs-relative load in guest code can reach, so a value stored through
+# the function read back as null through the inline load.  pthread_key_create,
+# pthread_key_delete, pthread_setspecific and pthread_getspecific are special:
+# the keys are ocerz's own, numbered 256 to 767 as the dynamic keys of the real
+# library are, and their values live at those slots of the guest thread block
+# gs points into, where both the function and the instruction find them.  Keys
+# 10 to 255 are Darwin's reserved keys, which a library uses by number instead
+# of creating: the Swift runtime keeps its exclusivity-checking state in one and
+# reads and writes it through the two functions without ever calling
+# pthread_key_init_np, which would only have recorded a destructor.  Those keys
+# take values at the same slots without being claimed first, and
+# pthread_key_init_np, special as well, records a reserved key's destructor so
+# that it runs with the others.  Keys below 10 are libSystem's own, errno's
+# among them, and stay refused.
+# pthread_create is special so that the start routine runs inside a frame of
+# ocerz's that calls the keys' destructors, as guest code, when the routine
+# returns, and pthread_exit is special so that it runs them too before it ends
+# the host thread.  errno is thread-specific data of the same kind: ___error
+# answers a slot of the guest thread block, which ocerz copies to and from the
+# host's errno at the edges of every native call, because between two guest
+# instructions ocerz's own code runs on the same host thread and leaves its own
+# errors behind.
+#
+# The page size.  This host's pages are 16 KB and an Intel Mac's are 4 KB, which
+# x86 programs are compiled knowing: Chromium's allocator works in 4 KB pages by
+# constant while V8 beside it asks sysconf, and stops when the two disagree.
+# ocerz's memory layer gives the guest 4 KB pages over the host's, so everything
+# that tells the guest the page size tells it 4096: getpagesize, sysconf for
+# _SC_PAGESIZE, host_page_size, the hw.pagesize and vm.pagesize sysctls, and
+# vm_page_size, vm_kernel_page_size and their masks and shifts, which are
+# variables of the image's own rather than the host's.
+#
+# The floating-point environment.  fenv.h's functions work on the guest's x87
+# and MXCSR state, which is ocerz's, under x86's flag and mode numbering, so all
+# eleven are special, and _FE_DFL_ENV and _FE_DFL_DISABLE_SSE_DENORMS_ENV are
+# variables holding x86's defaults, since the host's are arm64 fenv_t objects.
+#
+# Stopping a thread.  thread_suspend and thread_resume go through ocerz's own
+# suspension, as thread_get_state already does: a guest thread stopped by the
+# kernel wherever it happens to be may be holding the translator's lock, and
+# then the thread that stopped it waits for that lock the first time it needs a
+# block translated, which is a program's sampling profiler freezing the whole
+# process.  ocerz stops a thread only outside the translator, and takes one that
+# is inside a native call as it is, with the guest registers it crossed with.
+#
+# The stack.  Guest code runs on a stack ocerz made for it, not on its host
+# thread's, so pthread_get_stackaddr_np and pthread_get_stacksize_np answer that
+# stack for a thread that has one: a collector that scans from its stack pointer
+# up to the address the first gives, as V8's does, would otherwise be handed a
+# top below where it stands.
+#
+# Malloc zones.  A zone is a structure of function pointers, and a program may
+# do more than call through one: Chromium saves the default zone's pointers and
+# writes its own over them, so that every allocation passes its out-of-memory
+# check.  Written into the host's zone those x86 pointers are the next thing the
+# host's own calloc jumps to.  The guest therefore never holds a host zone: each
+# call that answers one - malloc_default_zone, malloc_default_purgeable_zone,
+# malloc_create_zone, malloc_get_all_zones, malloc_zone_from_ptr - answers a
+# view of it, a zone structure in a page of the guest's own, the same view every
+# time, whose pointers are thunks the guest can call and which reach the host
+# zone's functions with the host zone in place of the view.  What the guest
+# writes into a view changes what the guest's own malloc_zone_ calls do and
+# nothing else.  A zone the guest registers is recorded and never registered
+# with the host's allocator, which would call it.  The malloc_zone_ calls look
+# at the zone they are given: where its pointer is the guest's, in a zone of its
+# own or written over a view's, the call becomes a jump to that function with
+# the arguments where they already are, and otherwise it is the host call on the
+# host zone.  malloc_zone_from_ptr asks the host, and then each guest zone's own
+# size function.  malloc_set_zone_name writes the name into a guest zone or a
+# view itself, because the host's would leave the zone's page read-only, and a
+# host page is four guest pages.
+#
+# Non-local jumps and contexts: setjmp and longjmp in every spelling, and the
+# ucontext calls, save or restore arm64 host registers where the guest meant
+# its own x86 ones.  Unwinding is the same problem for C++: _Unwind_*, the unw_*
+# cursor API and frame registration walk host frames, not guest frames.
+#
+# Dynamic loading.  Host dyld has never heard of an image ocerz's loader
+# mapped, and the host's dlopen would load arm64 code, so none of this family
+# can cross.  dlopen, dlopen_audited, dlopen_from, dlopen_preflight, dlsym,
+# dladdr, dlclose and dlerror are special records ocerz answers from its own
+# loader: a guest x86_64 dylib or bundle is loaded, bound and initialized the
+# way one linked at launch is, a library a database describes answers with its
+# synthesized image, and an arm64 library with no database is refused by name.
+# So is the half of the dyld API a program walks its images with: the count,
+# the header, name and slide of an index, the slide of a header, the add-image
+# and remove-image registrations, the image containing an address as a header,
+# a path or a yes or no, and the program's own header.  The program's SDK,
+# minimum OS and platform and their at-least forms are answered from the guest
+# main image's LC_BUILD_VERSION, and the per-image forms for any image the
+# loader holds.  _dyld_is_memory_immutable answers from a guest image's segment
+# protection and asks host dyld about native memory.  Native mode has no x86
+# shared cache, so dyld_shared_cache_some_image_overridden answers no, and
+# _dyld_shared_cache_contains_path answers yes exactly for the libraries a
+# database describes, which stand where the cache's did and are no more on disk
+# than those were: a caller that asks before it dlopens, as ctypes does, finds
+# them.  Every other _dyld_* and dyld_* call stays a stub - the UUID and
+# section queries, process info, the shared-cache iterators, the Objective-C
+# and Swift preoptimization hooks, pseudo-dylibs, the fork hooks and the old
+# lookup-and-bind calls describe host dyld's own images and tables, none of
+# which is the guest's - and so does the NSModule-era API.  The getsect and
+# get_end family read the host's main executable, which is ocerz.
+# dyld_stub_binder is a special: it is reached by a lazy import the loader left
+# unbound because nothing loaded at launch defined it, and binds it on that
+# first call as dyld does (ocerz_dyld_lazy_bind).
+#
+# Process identity: host dyld's _NSGetExecutablePath names ocerz's executable and
+# _NSGetMachExecuteHeader ocerz's header, so both are specials answering the
+# guest's.  The rest of crt_externs, _NSGetArgc, _NSGetArgv, _NSGetEnviron and
+# _NSGetProgname, and getprogname and setprogname cross by rule: ocerz points the
+# host's argc, argv and program name at the guest's before any framework opens,
+# and they answer the same variables the _NXArgc, _NXArgv, _environ and
+# ___progname data exports name.
+#
+# Memory mapping and protection: mmap, munmap, mprotect, madvise and the Mach
+# vm allocate, deallocate, protect, map and remap calls change the address
+# space ocerz tracks for the guest, including the pages it translated code
+# from, without ocerz hearing of it.
+#
+# Raw syscalls: the native syscall and __syscall would hand the host kernel
+# the guest's x86 structures and go round the guest's signal state and
+# address space, so they are special: the handler makes the kernel's indirect
+# system call through ocerz's own system call layer, which is what answers
+# the syscall instruction in cache mode, and turns its carry flag into the -1
+# and errno the C function returns.  Chromium asks for its thread id this
+# way, and the stub stopped any program that did.
+#
+# The rest of the signal interface: sigvec, sigblock, sigsetmask, the System
+# V sigset, sighold, sigrelse, sigignore, sigpause and siginterrupt,
+# bsd_signal, and the private double-underscore entries behind them all read
+# or wait on the host's signal state, which is not the guest's.  sigsuspend,
+# pause, sigpending and sigwait are special instead, and wait on or read the
+# guest's, the way the emulated system calls under them do in cache mode.  So
+# is __pthread_kill, which names a thread by its Mach port: wineserver signals
+# its clients' threads with it.  It takes cache mode's path, where the caller's
+# own thread gets the signal through the guest's state and any other thread,
+# in this process or another, a host signal its ocerz delivers.
+#
+# Machine state and exception ports: thread_get_state, thread_set_state and
+# their act_ and task_ spellings take x86 thread-state flavors the arm64 kernel
+# refuses or answers with arm64 registers (the two plain spellings are special
+# for the flavors ocerz can answer: a thread's integer registers, and the debug
+# registers, which are always zero), and thread_create_running starts a
+# host thread from x86 state.  Exception ports set by the guest would take
+# EXC_BAD_ACCESS away from the signal handlers ocerz recovers translated code
+# with.
+#
+# The printf and scanf families are variadic, and their v forms take a
+# va_list, so the rules already refuse nearly all of them; naming the family
+# keeps the extensible-printf domain calls and the _l, wide and _chk forms with
+# them.  The format veneers are named exactly, so they beat the pattern.
+#
+# What ocerz does instead, for the calls above that have to go through it.
+# Process creation, memory mapping and non-local jumps are no longer stubs but
+# special records, whose handlers are in src/sysbridge.c.  fork and vfork,
+# execve, execv, execvp, execvP, execl, execle and execlp, posix_spawn and
+# posix_spawnp, system and system$NOCANCEL, popen and popen$DARWIN_EXTSN, and
+# pclose go through ocerz's own fork, exec and spawn, the ones the syscalls take
+# in cache mode, so every program a guest starts runs under ocerz in native mode;
+# the functions that build posix_spawn's file actions and attributes cross by
+# rule, because the objects they fill are the host's and the spawn handler reads
+# them with the host's own getters.  mmap, munmap, mprotect and madvise, and
+# mach_vm_allocate, mach_vm_deallocate and mach_vm_protect with their vm_
+# spellings, go through the code the cache-mode syscalls and Mach traps run, so
+# ocerz hears of every change to the address space it tracks; msync, mlock,
+# munlock, minherit and mincore cross by rule, because the syscall layer only
+# forwards them with the pointer translated, which in native mode's identity map
+# is the crossing itself.  setjmp, _setjmp, sigsetjmp, longjmp, _longjmp and
+# siglongjmp save and restore the guest's own registers, signal mask and
+# floating-point control in Apple's x86_64 jmp_buf layout, and refuse by name a
+# jump out of a native function's callback to a setjmp taken outside that call.
+# forkpty, daemon and wordexp, which fork or run a shell inside native code, the
+# raw ___fork, ___vfork, ___execve, ___posix_spawn, ___mmap, ___munmap and
+# ___mprotect entries, the map and remap calls, longjmperror and the ucontext
+# calls still name themselves.
+#
+# The variadic functions whose ellipsis stands for one fixed argument are
+# special records too: open, openat and their $NOCANCEL forms,
+# open_dprotected_np, openat_dprotected_np, guarded_open_np and
+# guarded_open_dprotected_np take a mode with O_CREAT, fcntl
+# and fcntl$NOCANCEL an int or a pointer by command, ioctl a pointer-sized word,
+# sem_open a mode and a value and shm_open a mode with O_CREAT, semctl a union
+# semun and ulimit a new limit.  Their handlers read that argument where x86-64
+# left it, only when the call uses it, and call the host function through its
+# real variadic prototype.
+#
+# csops asks the kernel about the code signature of a process, and no public
+# header declares it.  bash asks it about itself as it starts, so a native-mode
+# system or popen, which runs the command under /bin/sh and so under bash,
+# stopped there.  It crosses with the syscall's own arguments, and the answer
+# is about the ocerz process, which is what the syscall layer forwards a
+# cache-mode guest's csops to as well.
+#
+# ---- CoreFoundation ----
+# __CFConstantStringClassReference is the isa every CFSTR literal is compiled
+# against and no header declares it, so it is bound to the native variable by
+# name.  CFBundleGetMainBundle crosses by rule, because ocerz opens
+# CoreFoundation with CFProcessPath naming the guest's executable, so the main
+# bundle native CoreFoundation answers with is the guest's.  The shapes describe the callback structures the
+# collection, run loop, Mach port, message port, socket and file descriptor
+# constructors copy, and the client context CFReadStreamSetClient and
+# CFWriteStreamSetClient copy, word by word, with the version
+# the first word must hold; the generator checks every word against the
+# structure the header declares, and version 1 against CFRunLoopSourceContext1.
+# The struct records name the argument each constructor takes one in.
+# CFStringCreateWithFormat and CFStringAppendFormat are format veneers.
+# NSGetSizeAndAlignment is CoreFoundation's export and Foundation's
+# declaration, which the CoreFoundation pass never reads, so its record is
+# written out.
+#
+# ---- libobjc ----
+# Message sending.  objc_msgSend and its relatives take whatever arguments the
+# method they reach takes, so no signature describes them; they are special
+# records whose handlers dispatch the message in ocerz.  The _stret, _fpret and
+# _fp2ret forms exist only in x86_64 libobjc, and the arm64 library the host
+# runs has none of them, but a guest imports them all the same.  The other
+# entry points of the same shape name themselves:
+# the _debug and _noarg sends, the objc_msgLookup family, which hands back an
+# IMP to jump to with the arguments still in place, method_invoke and
+# _objc_msgForward, which continue a send in progress, and
+# objc_setForwardHandler, whose handlers are entered the way a send is.  A
+# pattern only reaches exports the rules made fn or stub, and the _fixup,
+# stret _debug and fpret lookup entries that only x86_64 libobjc has were
+# omitted as undeclared and missing on the host, so those are named one by one.
+#
+# Exceptions.  Throwing an Objective-C exception unwinds the frames between the
+# throw and the catch, and in native mode those are translated guest frames,
+# which only the guest's own unwinder can walk.  So objc_exception_throw,
+# objc_exception_rethrow, objc_begin_catch, objc_end_catch, objc_terminate and
+# the __objc_personality_v0 personality routine are special: each is built
+# from runtime/guest's libc++abi the way Apple's open-source libobjc builds
+# them from the C++ runtime, and binding one loads that library
+# (src/objcbridge.c).  The legacy objc_addExceptionHandler and
+# objc_removeExceptionHandler name themselves.  objc_setUncaughtExceptionHandler
+# is special, because it hands back the handler it replaces, which the rules
+# refuse as a function pointer returned to the guest.
+# An exception type is the C++ runtime's type_info for a class, and the C++
+# runtime matches a @catch clause by calling into its vtable, so objc_ehtype_vtable
+# and _OBJC_EHTYPE_id, and the _OBJC_EHTYPE_$_ exports of CoreFoundation and
+# CloudKit, are variables of guest memory whose vtable entries lead to ocerz
+# rather than the host's arm64 objects: the compiler points the exception type
+# it emits for a guest's own class at objc_ehtype_vtable, and a @catch names
+# the exported ones from its type table whether or not anything is ever thrown.
+#
+# Implementations handed to the guest.  method_getImplementation and
+# class_getMethodImplementation answer an IMP, and class_replaceMethod and
+# method_setImplementation the one they displaced, and a guest calls what it is
+# given: Chromium replaces +[NSObject allocWithZone:] and calls the original on
+# every allocation.  A native IMP is arm64 code, so under a plain signature these
+# would hand x86 code an address it cannot run.  They are special, and their
+# handlers answer the guest's own function when the IMP is one of ocerz's
+# trampolines onto it, and a thunk the guest can call for any other.
+#
+# Class metadata.  Every class a guest defines has its method cache pointing at
+# _objc_empty_cache, so a program with a single class of its own fails to bind
+# unless that variable is a data export, although no header declares it.
+# _objc_empty_vtable, which older toolchains put in the vtable word beside it,
+# exists only in x86_64 libobjc.  ocerz writes zero over that word before the
+# class is registered (src/objcclass.c), so the export only has to exist for
+# the image to bind: it is a variable of eight zero bytes.
+#
+# Runtime hooks.  objc_setHook_* and _objc_setHook_* install functions the
+# runtime calls from inside class lookup and method caching.  The Swift runtime
+# installs three of them, objc_setHook_getClass, objc_setHook_getImageName and
+# objc_setHook_lazyClassNamer, and those are special: each guest hook is x86
+# code, so ocerz installs a native one that calls it and hands the guest a
+# guest function to chain to (src/objcbridge.c).  The rest stay stubs.
+# objc_addLoadImageFunc installs a function the runtime calls for every image
+# host dyld loads, none of which is a guest image, so it is special too: ocerz
+# calls the guest's function for every guest image instead, the ones loaded
+# already and each one a dlopen loads later (src/dyld.c).
+# objc_addLoadImageFunc2, which Apple's own Swift runtime calls instead, is
+# answered the same way, its function called with each guest image's header
+# and a handle, the header again, that _dyld_lookup_section_info, special in
+# libSystem, takes back to find one of the image's Swift or Objective-C
+# sections by kind (src/dyld.c).  objc_readClassPair and
+# _objc_realizeClassFromSwift register a class the Swift runtime has built while
+# running, and are special so that ocerz prepares the class before the native
+# runtime reads it (src/objcbridge.c).  _objc_supportsLazyRealization, which
+# Apple's own Swift runtime asks before it relies on the second, crosses: the
+# native runtime's answer is the one ocerz implements.  objc_getClass,
+# objc_lookUpClass, objc_getRequiredClass, objc_getMetaClass and Foundation's
+# NSClassFromString are special because a guest Swift runtime defines classes
+# the native one already has under the same names, and the native runtime
+# answers a name with the native class; the guest is answered with its own
+# class instead (src/objcclass.c).  They also keep from the guest the native
+# classes whose methods make arm64 tagged pointers on request: the Swift
+# runtime asks NSIndirectTaggedPointerString for one to bridge every string
+# literal (src/objcbridge.c, the Swift runtime).  class_setSuperclass is special
+# so that the cached message signatures are retired after the guest's runtime
+# moves its string, array, dictionary and set bases under Foundation's
+# classes.  _objc_init, _objc_map_images and _objc_load_image are dyld's own
+# entry points into the runtime.  The SDK's libobjc exports no map_images,
+# load_images or unmap_image under those names.
+# objc_setEnumerationMutationHandler takes a function the rules can carry as a
+# callback, so it crosses.
+#
+# Entry points the compiler calls.  ARC, property accessors, object allocation
+# and the retain and release fast paths call objc_retain,
+# objc_retainAutoreleasedReturnValue, objc_storeStrong, objc_alloc_init,
+# objc_opt_class, objc_getProperty and the rest on a program's behalf, and no
+# public header declares any of them.  Their fn records carry objc4's own
+# signatures, with BOOL written b because it is signed char on x86_64.
+# objc_alloc, objc_allocWithZone, objc_alloc_init, objc_opt_class and
+# objc_opt_self are special instead, so that a guest class the native runtime
+# has not seen is defined before it does, and so is objc_release, so that a
+# guest Swift object is released by the guest's own swift_release
+# (src/objcbridge.c).  _objc_rootAutorelease, which the Swift runtime's
+# -autorelease calls, has a record of its own because no header declares it.
+# objc_retainBlock is _Block_copy by another name, and is answered with it
+# under Blocks below.
+#
+# ---- Foundation ----
+# NSLog is a format veneer and NSLogv takes the guest's va_list.
+# _NSDictionaryOfVariableBindings, behind AppKit's NSDictionaryOfVariableBindings
+# macro, takes one variadic object per comma-separated key in its first
+# argument, which its handler reads before calling the host.
+# NSGetUncaughtExceptionHandler answers a function, the guest's own handler
+# when NSSetUncaughtExceptionHandler installed a callback onto it, so it is
+# special too.  NSFrameAddress,
+# NSReturnAddress and NSCountFrames walk the calling thread's native frames,
+# which are ocerz's and not the guest's, so they name themselves the way the
+# unwinding calls in libSystem do.
+#
+# ---- CoreGraphics ----
+# Four constructors take a structure of callbacks and copy it when they create
+# the object: CGFunctionCreate, whose header says so in as many words ("the
+# contents of the callbacks structure is copied, so, for example, a pointer to
+# a structure on the stack can be passed to this function"), and
+# CGDataProviderCreateSequential, CGDataProviderCreateDirect and
+# CGPSConverterCreate, whose headers say nothing either way.  All four were
+# tested natively: a structure on the stack, rewritten with a second set of
+# functions right after the constructor returned, and the object then used -
+# drawing a shading, copying a provider's data, running a conversion - called
+# the first set every time.  So each has a shape and a struct record.  A
+# conversion produces no PDF on current macOS, which no longer reads
+# PostScript, but it still calls beginDocument and endDocument.
+#
+# The version word is not what CoreFoundation's is.  Every one of these
+# structures starts with an unsigned int version, four bytes, followed by four
+# bytes of padding before the first function pointer, and the bridge reads the
+# version as the whole first word.  clang zeroes that padding for a braced
+# initializer, and static storage starts zeroed, so either crosses.  A
+# structure filled in field by field on the stack is compiled to a four-byte
+# store into the version and nothing into the padding, so the high half holds
+# whatever the stack held, and the bridge then names the constructor and a
+# version it cannot convert and stops with 72.  That is a refusal, never a
+# wrong conversion: version 0 only matches when the high half is zero, and then
+# the structure really is version 0.
+#
+# Two callback structures no shape describes have handlers instead.
+# CGDataConsumerCallbacks is copied too, but it has no version word, so its
+# first word is the putBytes pointer.  CGPatternCreate copies its
+# CGPatternCallbacks, but the structure pointer is its eighth argument, behind
+# a CGRect and a CGAffineTransform passed by value, which System V passes in
+# memory, so it arrives in RCX, where a struct record's argument count would not
+# look.  Each handler binds the function words of a copy and crosses with the
+# copy in the guest's structure's place (src/bridge.c).
+#
+# ---- AppKit ----
+# AppKit's C functions are few, and most of them are drawing calls taking
+# rectangles by value, which cross by rule.  One names itself.
+#
+# NSApplicationMain is an application's whole launch, and it crosses by rule.
+# The main bundle it launches from is the guest's, because ocerz gives native
+# CoreFoundation the guest's executable as the process path; a guest class is a
+# name the native runtime can look up once ocerz has registered it, which it has
+# before main; and a native exit runs the guest's atexit handlers, which are on
+# the host's list, and flushes the host's stdio, which is the guest's.
+# NSApplicationLoad crosses too.
+#
+# NSAccessibilityRaiseBadArgumentException exists to throw an Objective-C
+# exception, and a native exception is caught for the guest only where a send
+# returns to it, not under a function call, so it names itself.  The other NSAccessibility functions take and return objects, strings,
+# points and rectangles, and cross.
+#
+# Nothing else in AppKit's C interface hands native code a function pointer:
+# the delegate, selector and context of NSShowAnimationEffect are an object and
+# a selector like any target and action, the alert-sheet functions that also
+# take them are variadic and already stubs, and nothing takes a structure of
+# callbacks.  The private frameworks AppKit re-exports, UIFoundation and
+# CollectionViewCore, are folded into AppKit's exports and add classes,
+# constants and one declared function, UIFoundation's
+# NSConvertGlyphsToPackedGlyphs, which takes nothing but pointers and integers.
+
+library /usr/lib/libSystem.B.dylib
+
+# POSIX AIO takes the guest's aiocb as it is, since it has one layout on
+# x86_64 and arm64; Feral's streaming reads use it.  A sigevent asking for a
+# thread callback would hand the kernel an x86 function, so a guest's must be
+# SIGEV_NONE.
+fn _aio_read aio_read i(p)
+fn _aio_write aio_write i(p)
+fn _aio_error aio_error i(p)
+fn _aio_return aio_return l(p)
+fn _aio_suspend aio_suspend i(pip)
+fn _aio_suspend$NOCANCEL aio_suspend i(pip)
+fn _aio_cancel aio_cancel i(ip)
+
+special _exit exit
+special ___error error
+special __exit exit_now
+special __Exit exit_now
+special _abort abort
+special __tlv_bootstrap tlv_bootstrap
+special ___stack_chk_fail stack_chk_fail
+special _sigaction sigaction
+special _signal signal
+special _sigprocmask sigprocmask
+special _pthread_sigmask pthread_sigmask
+special _sigaltstack sigaltstack
+special _raise raise
+special _kill kill
+special _pthread_kill pthread_kill
+special ___chkstk_darwin chkstk
+special ____chkstk_darwin chkstk
+special _printf printf
+special _fprintf fprintf
+special _sprintf sprintf
+special _snprintf snprintf
+special _snprintf_l snprintf_l
+special _asprintf asprintf
+special _asprintf_l asprintf_l
+special _dprintf dprintf
+special ___sprintf_chk sprintf_chk
+special ___snprintf_chk snprintf_chk
+special _vprintf vprintf
+special _vfprintf vfprintf
+special _vsprintf vsprintf
+special _vsnprintf vsnprintf
+special _vsnprintf_l vsnprintf_l
+special _vasprintf vasprintf
+special _vasprintf_l vasprintf_l
+special _vdprintf vdprintf
+special _swprintf swprintf
+special _wprintf wprintf
+special _fwprintf fwprintf
+special _vswprintf vswprintf
+special _vwprintf vwprintf
+special _vfwprintf vfwprintf
+special _syslog syslog
+special _syslog$DARWIN_EXTSN syslog
+special _vsyslog vsyslog
+special _asl_log asl_log
+special _asl_vlog asl_vlog
+special _warn warn
+special _warnx warnx
+special _vwarn vwarn
+special _vwarnx vwarnx
+special _warnc warnc
+special _vwarnc vwarnc
+special _err err
+special _errx errx
+special _errc errc
+special _verr verr
+special _verrx verrx
+special _verrc verrc
+special ___vsprintf_chk vsprintf_chk
+special ___vsnprintf_chk vsnprintf_chk
+special _sscanf sscanf
+special _sscanf_l sscanf_l
+special _scanf scanf
+special _fscanf fscanf
+special _vsscanf vsscanf
+special _vsscanf_l vsscanf_l
+special _vscanf vscanf
+special _vfscanf vfscanf
+var ___stack_chk_guard 8 stack_guard
+var _vm_page_size 8 page_size
+var _vm_page_mask 8 page_mask
+var _vm_page_shift 4 page_shift
+var _vm_kernel_page_size 8 page_size
+var _vm_kernel_page_mask 8 page_mask
+var _vm_kernel_page_shift 4 page_shift
+var __FE_DFL_ENV 16 fe_dfl_env
+var __FE_DFL_DISABLE_SSE_DENORMS_ENV 16 fe_dfl_daz_env
+special _feclearexcept feclearexcept
+special _feraiseexcept feraiseexcept
+special _fetestexcept fetestexcept
+special _fegetexceptflag fegetexceptflag
+special _fesetexceptflag fesetexceptflag
+special _fegetround fegetround
+special _fesetround fesetround
+special _fegetenv fegetenv
+special _fesetenv fesetenv
+special _feholdexcept feholdexcept
+special _feupdateenv feupdateenv
+special _pthread_get_stackaddr_np pthread_get_stackaddr_np
+special _pthread_get_stacksize_np pthread_get_stacksize_np
+special _thread_suspend thread_suspend
+special _thread_resume thread_resume
+special _getpagesize getpagesize
+special _sysconf sysconf
+special _host_page_size host_page_size
+special _sysctl sysctl
+special _sysctlbyname sysctlbyname
+special _sysctlnametomib sysctlnametomib
+special _uname uname
+stub _quick_exit override
+
+opaque __sFILE
+
+omit _vprintf_stderr_func
+
+special ___bzero bzero
+special _bzero bzero
+special _malloc_default_zone malloc_default_zone
+special _malloc_default_purgeable_zone malloc_default_purgeable_zone
+special _malloc_get_all_zones malloc_get_all_zones
+special _malloc_zone_register malloc_zone_register
+special _malloc_zone_unregister malloc_zone_unregister
+special _malloc_zone_malloc malloc_zone_malloc
+special _malloc_zone_calloc malloc_zone_calloc
+special _malloc_zone_valloc malloc_zone_valloc
+special _malloc_zone_free malloc_zone_free
+special _malloc_zone_realloc malloc_zone_realloc
+special _malloc_zone_memalign malloc_zone_memalign
+special _malloc_zone_pressure_relief malloc_zone_pressure_relief
+special _malloc_type_zone_malloc malloc_type_zone_malloc
+special _malloc_type_zone_calloc malloc_type_zone_calloc
+special _malloc_type_zone_valloc malloc_type_zone_valloc
+special _malloc_type_zone_free malloc_type_zone_free
+special _malloc_type_zone_realloc malloc_type_zone_realloc
+special _malloc_type_zone_memalign malloc_type_zone_memalign
+special _malloc_destroy_zone malloc_destroy_zone
+special _malloc_create_zone malloc_create_zone
+special _malloc_zone_from_ptr malloc_zone_from_ptr
+special _malloc_get_zone_name malloc_get_zone_name
+special _malloc_set_zone_name malloc_set_zone_name
+special _malloc_zone_statistics malloc_zone_statistics
+fn ___memccpy_chk __memccpy_chk p(ppiLL)
+fn ___memcpy_chk __memcpy_chk p(ppLL)
+fn ___memmove_chk __memmove_chk p(ppLL)
+fn ___memset_chk __memset_chk p(piLL)
+# keymgr has no SDK header; the signatures are keymgr.h's.  Old GCC-built C++
+# runtimes (Shovel Knight's) register their exception frames through it.
+fn __keymgr_get_and_lock_processwide_ptr _keymgr_get_and_lock_processwide_ptr p(u)
+fn __keymgr_get_and_lock_processwide_ptr_2 _keymgr_get_and_lock_processwide_ptr_2 i(up)
+fn __keymgr_set_and_unlock_processwide_ptr _keymgr_set_and_unlock_processwide_ptr i(up)
+fn __keymgr_unlock_processwide_ptr _keymgr_unlock_processwide_ptr i(u)
+fn __keymgr_set_lockmode_processwide_ptr _keymgr_set_lockmode_processwide_ptr i(uu)
+fn __keymgr_get_lockmode_processwide_ptr _keymgr_get_lockmode_processwide_ptr u(u)
+fn __keymgr_get_lock_count_processwide_ptr _keymgr_get_lock_count_processwide_ptr i(u)
+# Old SDKs compiled isfinite(), isnan() and the rest into calls to these, and
+# no current header declares them.  The long double forms stay stubs, since an
+# x87 long double does not cross.
+fn ___isfinitef __isfinitef i(f)
+fn ___isfinited __isfinited i(d)
+fn ___isinff __isinff i(f)
+fn ___isinfd __isinfd i(d)
+fn ___isnanf __isnanf i(f)
+fn ___isnand __isnand i(d)
+fn ___isnormalf __isnormalf i(f)
+fn ___isnormald __isnormald i(d)
+fn ___signbitf __signbitf i(f)
+fn ___signbitd __signbitd i(d)
+fn ___fpclassifyf __fpclassifyf i(f)
+fn ___fpclassifyd __fpclassifyd i(d)
+# isnan is still exported under its own name for programs built before it
+# became a macro, lgamma_r and lgammaf_r are declared only under _REENTRANT,
+# and plain realpath is the entry of programs built before the $DARWIN_EXTSN
+# one; arm64 has one of each.  pthread_time_constraint_max_parallelism is in
+# no public header.  os_system_version_get_current_version is in none either;
+# the Swift runtime asks it for the OS version behind every #available check,
+# Foundation's Calendar among them, and it fills three 32-bit words, major,
+# minor and patch, and answers 0 on both architectures, as the Swift project's
+# own declaration of it says and a native call shows.
+fn _isnan isnan i(d)
+fn _lgamma_r lgamma_r d(dp)
+fn _lgammaf_r lgammaf_r f(fp)
+fn _realpath realpath p(pp)
+fn _pthread_time_constraint_max_parallelism pthread_time_constraint_max_parallelism i(L)
+fn _os_system_version_get_current_version os_system_version_get_current_version i(p)
+# The names with 64 on the end are what 10.5 called the calls that take the
+# structures with 64-bit inode numbers, before 10.6 made those the plain
+# structures and spelled the calls stat$INODE64.  x86_64 libSystem still exports
+# both spellings for one function, and Go's runtime, for one, imports the old
+# one: Ollama stopped at _stat64.  arm64 never had the second spelling, and its
+# plain calls take the same structures.  __getdirentries64 is the system call
+# under readdir, which older Go programs make themselves.
+fn _stat64 stat i(pp)
+fn _lstat64 lstat i(pp)
+fn _fstat64 fstat i(ip)
+fn _fstatat64 fstatat i(ippi)
+fn _statfs64 statfs i(pp)
+fn _fstatfs64 fstatfs i(ip)
+fn _getfsstat64 getfsstat i(pii)
+fn _getmntinfo64 getmntinfo i(pi)
+fn ___getdirentries64 __getdirentries64 l(ipLp)
+# A program that forks by hand takes malloc's locks before and drops them
+# after, with these.  The fork it then makes is ocerz's, a native fork that
+# does both itself, and the locks are not recursive: the handlers do nothing.
+special __malloc_fork_prepare nothing
+special __malloc_fork_parent nothing
+special __malloc_fork_child nothing
+fn ___stpcpy_chk __stpcpy_chk p(ppL)
+fn ___stpncpy_chk __stpncpy_chk p(ppLL)
+fn ___strcat_chk __strcat_chk p(ppL)
+fn ___strcpy_chk __strcpy_chk p(ppL)
+fn ___strlcat_chk __strlcat_chk L(ppLL)
+fn ___strlcpy_chk __strlcpy_chk L(ppLL)
+fn ___strncat_chk __strncat_chk p(ppLL)
+fn ___strncpy_chk __strncpy_chk p(ppLL)
+fn _fts_children$INODE64 fts_children p(pi)
+fn _fts_close$INODE64 fts_close i(p)
+fn _fts_open$INODE64 fts_open p(pic{i(pp)})
+fn _fts_read$INODE64 fts_read p(p)
+fn _fts_set$INODE64 fts_set i(ppi)
+
+stub ___fork override
+stub ___vfork override
+stub _forkpty override
+stub _daemon override
+stub ___execve override
+stub ___posix_spawn override
+stub _wordexp override
+
+special _pthread_exit pthread_exit
+special _pthread_create pthread_create
+special _pthread_key_create pthread_key_create
+special _pthread_key_delete pthread_key_delete
+special _pthread_key_init_np pthread_key_init_np
+special _pthread_setspecific pthread_setspecific
+special _pthread_getspecific pthread_getspecific
+special _pthread_cancel pthread_cancel
+special _pthread_setcancelstate pthread_setcancelstate
+special _pthread_setcanceltype pthread_setcanceltype
+special _pthread_testcancel pthread_testcancel
+special _dispatch_main dispatch_main
+special _glob glob
+special _glob$INODE64 glob
+special _globfree globfree
+fn __tlv_atexit _tlv_atexit v(c{v(p)}p)
+stub __tlv_exit override
+
+stub _longjmperror override
+stub _getcontext override
+stub _setcontext override
+stub _makecontext override
+stub _swapcontext override
+stub __Unwind_* override
+stub _unw_* override
+stub ___unw_* override
+stub ___register_frame override
+stub ___deregister_frame override
+
+special _dlopen dlopen
+special _dlopen_audited dlopen
+special _dlopen_from dlopen_from
+special _dlopen_preflight dlopen_preflight
+special __availability_version_check availability_version_check
+special _dlsym dlsym
+special _dladdr dladdr
+special __dyld_find_unwind_sections dyld_unwind_sections
+fn ___cxa_atexit __cxa_atexit i(c{v(p)}pp)
+fn ___cxa_finalize __cxa_finalize v(p)
+special _dlclose dlclose
+special _dlerror dlerror
+special __dyld_image_count dyld_image_count
+special __dyld_get_image_header dyld_image_header
+special __dyld_get_image_name dyld_image_name
+special __dyld_get_image_vmaddr_slide dyld_image_vmaddr_slide
+special __dyld_get_image_slide dyld_image_slide
+special __dyld_get_image_uuid dyld_image_uuid
+special __dyld_register_func_for_add_image dyld_register_add_image
+special __dyld_register_func_for_remove_image dyld_register_remove_image
+special __dyld_get_image_header_containing_address dyld_image_header_containing
+special _dyld_image_header_containing_address dyld_image_header_containing
+special _dyld_image_path_containing_address dyld_image_path_containing
+special __dyld_image_containing_address dyld_image_containing
+special __dyld_get_prog_image_header dyld_prog_image_header
+special _dyld_get_program_sdk_version dyld_program_sdk_version
+special _dyld_get_program_min_os_version dyld_program_min_os_version
+special _dyld_get_sdk_version dyld_sdk_version
+special _dyld_get_min_os_version dyld_min_os_version
+special _dyld_get_active_platform dyld_active_platform
+special _dyld_program_sdk_at_least dyld_program_sdk_at_least
+special _dyld_program_minos_at_least dyld_program_minos_at_least
+special _dyld_sdk_at_least dyld_sdk_at_least
+special _dyld_minos_at_least dyld_minos_at_least
+special __dyld_is_memory_immutable dyld_is_memory_immutable
+special _dyld_shared_cache_some_image_overridden dyld_cache_some_image_overridden
+special __dyld_shared_cache_contains_path dyld_cache_contains_path
+special __dyld_lookup_section_info dyld_lookup_section_info
+# _dyld_lazy_load(flag, mh) is the call a linker for macOS 27 emits before the
+# first use of a library an image links lazily.  Apple's Swift runtime in the
+# x86_64 cache links CoreFoundation, Foundation and libswiftObjectiveC that
+# way, so it is special: the library is loaded and the pointers the image's
+# LC_LAZY_LOAD_DYLIB_INFO lists are set (src/dyld.c).
+special __dyld_lazy_load dyld_lazy_load
+# Apple's own Swift runtime, the x86_64 cache's (src/cacheguest.c), asks dyld
+# about the Swift optimizations of the cache it was built into: which version
+# of precomputed protocol conformances it has, under which alone the runtime
+# asks _dyld_find_protocol_conformance, whether an image has any, and the
+# table of metadata the cache prespecialized.  No such table is mapped for the
+# guest, so each answers 0, and the runtime finds conformances in each image's
+# sections and builds its metadata itself, as for any image outside a cache.
+special __dyld_swift_optimizations_version nothing
+special __dyld_has_preoptimized_swift_protocol_conformances nothing
+special __dyld_get_swift_prespecialized_data nothing
+# _dyld_get_shared_cache_range answers that the guest has no shared cache: the
+# cache's images it runs are ordinary images to it.
+special __dyld_get_shared_cache_range dyld_shared_cache_range
+stub _dyld_* override
+stub __dyld_* override
+stub _NSAddImage override
+stub _NSAddLibrary override
+stub _NSAddLibraryWithSearching override
+stub _NSAddressOfSymbol override
+stub _NSCreateObjectFileImageFromFile override
+stub _NSCreateObjectFileImageFromMemory override
+stub _NSDestroyObjectFileImage override
+stub _NSGetSectionDataInObjectFileImage override
+stub _NSIsSymbolDefinedInObjectFileImage override
+stub _NSIsSymbolNameDefined override
+stub _NSIsSymbolNameDefinedInImage override
+stub _NSIsSymbolNameDefinedWithHint override
+stub _NSLibraryNameForModule override
+stub _NSLinkEditError override
+stub _NSLinkModule override
+stub _NSLookupAndBindSymbol override
+stub _NSLookupAndBindSymbolWithHint override
+stub _NSLookupSymbolInImage override
+stub _NSLookupSymbolInModule override
+stub _NSModuleForSymbol override
+stub _NSNameOfModule override
+stub _NSUnLinkModule override
+stub _NSVersionOfLinkTimeLibrary override
+stub _NSVersionOfRunTimeLibrary override
+stub _getsectdata override
+stub _getsectdatafromFramework override
+special _getsectbyname getsectbyname
+special _getsegbyname getsegbyname
+stub _get_end override
+stub _get_etext override
+stub _get_edata override
+special dyld_stub_binder dyld_stub_binder
+
+special __NSGetExecutablePath NSGetExecutablePath
+special __NSGetMachExecuteHeader NSGetMachExecuteHeader
+
+stub ___mmap override
+stub ___munmap override
+stub ___mprotect override
+special _mach_vm_map mach_vm_map
+special _mach_vm_region mach_vm_region
+special _vm_region_64 vm_region_64
+special _mach_vm_remap mach_vm_remap
+stub _mach_vm_remap_new override
+special _vm_map mach_vm_map
+special _vm_remap mach_vm_remap
+stub _vm_remap_new override
+
+special _syscall syscall
+special ___syscall syscall
+
+special _sigsuspend sigsuspend
+special _sigsuspend$NOCANCEL sigsuspend
+stub ___sigsuspend override
+stub ___sigsuspend_nocancel override
+special _sigwait sigwait
+special _sigwait$NOCANCEL sigwait
+stub ___sigwait override
+stub _____sigwait_nocancel override
+special _sigpending sigpending
+special _pause pause
+special _pause$NOCANCEL pause
+
+# i386_set_ldt and i386_get_ldt exist only in x86_64 libSystem, so the SDK the
+# databases are read from has neither.  Wine's ntdll.so imports i386_set_ldt to
+# give its 32-bit code segments and would not load without it.  Both keep the
+# table cache mode's machdep calls 5 and 6 keep (src/syscall.c).
+special _i386_set_ldt i386_set_ldt
+special _i386_get_ldt i386_get_ldt
+stub _sigvec override
+stub _sigblock override
+stub _sigsetmask override
+stub _sigset override
+stub _sighold override
+stub _sigrelse override
+stub _sigignore override
+stub _sigpause override
+stub _siginterrupt override
+stub _bsd_signal override
+stub ___sigaction override
+stub ___sigaltstack override
+stub ___sigreturn override
+stub ___kill override
+special ___pthread_kill pthread_kill_port
+
+special _readv readv
+special _readv$NOCANCEL readv
+special _writev writev
+special _writev$NOCANCEL writev
+special _preadv preadv
+special _preadv$NOCANCEL preadv
+special _pwritev pwritev
+special _pwritev$NOCANCEL pwritev
+special _sendmsg sendmsg
+special _sendmsg$NOCANCEL sendmsg
+special _recvmsg recvmsg
+special _recvmsg$NOCANCEL recvmsg
+stub ___pthread_sigmask override
+stub __sigaction_nobind override
+stub __signal_nobind override
+stub __sigvec_nobind override
+
+special _thread_get_state thread_get_state
+special _thread_set_state thread_set_state
+stub _act_get_state override
+stub _act_set_state override
+stub _task_get_state override
+stub _task_set_state override
+stub _thread_create_running override
+special _task_set_exception_ports task_set_exception_ports
+special _task_swap_exception_ports swap_exception_ports
+special _thread_set_exception_ports task_set_exception_ports
+special _thread_swap_exception_ports swap_exception_ports
+stub _thread_adopt_exception_handler override
+special _host_set_exception_ports task_set_exception_ports
+special _host_swap_exception_ports swap_exception_ports
+
+fn ___atomic_load __atomic_load v(Lppi)
+fn ___atomic_store __atomic_store v(Lppi)
+fn ___atomic_exchange __atomic_exchange v(Lpppi)
+fn ___atomic_compare_exchange __atomic_compare_exchange B(Lpppii)
+fn ___atomic_is_lock_free __atomic_is_lock_free B(Lp)
+fn _change_fdguard_np change_fdguard_np i(ipupup)
+fn _guarded_close_np guarded_close_np i(ip)
+fn _guarded_write_np guarded_write_np l(ippL)
+fn _guarded_pwrite_np guarded_pwrite_np l(ippLl)
+fn _guarded_writev_np guarded_writev_np l(ippi)
+fn _guarded_kqueue_np guarded_kqueue_np i(pu)
+fn _proc_get_wakemon_params proc_get_wakemon_params i(ipp)
+fn ___mac_syscall __mac_syscall i(pip)
+fn _csr_check csr_check i(u)
+fn _csr_get_active_config csr_get_active_config i(p)
+special ___ulock_wait ulock_wait
+special ___ulock_wait2 ulock_wait2
+fn ___ulock_wake __ulock_wake i(upL)
+fn _bootstrap_register2 bootstrap_register2 i(upuL)
+fn _mach_msg2_trap mach_msg2_trap i(pLLLLLLL)
+fn _mach_msg2_internal mach_msg2_internal i(pLLLLLLL)
+fn _recvmsg_x recvmsg_x l(ipui)
+fn _sendmsg_x sendmsg_x l(ipui)
+fn _responsibility_spawnattrs_setdisclaim responsibility_spawnattrs_setdisclaim i(pi)
+fn _responsibility_get_pid_responsible_for_pid responsibility_get_pid_responsible_for_pid i(i)
+fn _voucher_adopt voucher_adopt p(p)
+fn _voucher_copy voucher_copy p()
+fn _os_unfair_recursive_lock_lock_with_options os_unfair_recursive_lock_lock_with_options v(pu)
+fn _os_unfair_recursive_lock_unlock os_unfair_recursive_lock_unlock v(p)
+fn _os_unfair_lock_lock_with_options os_unfair_lock_lock_with_options v(pu)
+fn _rootless_restricted_environment rootless_restricted_environment B()
+fn _os_variant_has_internal_content os_variant_has_internal_content B(p)
+fn _os_variant_has_internal_diagnostics os_variant_has_internal_diagnostics B(p)
+fn _os_variant_has_internal_ui os_variant_has_internal_ui B(p)
+fn _os_variant_has_factory_content os_variant_has_factory_content B(p)
+fn _os_variant_allows_internal_security_policies os_variant_allows_internal_security_policies B(p)
+fn _os_variant_allows_security_research os_variant_allows_security_research B(p)
+fn _os_variant_is_darwinos os_variant_is_darwinos B(p)
+fn _os_variant_is_recovery os_variant_is_recovery B(p)
+fn _os_variant_is_basesystem os_variant_is_basesystem B(p)
+fn _os_variant_uses_ephemeral_storage os_variant_uses_ephemeral_storage B(p)
+fn _os_variant_check os_variant_check B(pp)
+fn _os_variant_copy_description os_variant_copy_description p(p)
+fn _os_unfair_recursive_lock_trylock os_unfair_recursive_lock_trylock B(p)
+fn __os_feature_enabled_impl _os_feature_enabled_impl B(pp)
+fn __os_feature_enabled_simple_impl _os_feature_enabled_simple_impl B(ppB)
+# _get_cpu_capabilities answers the guest commpage's capability word, the x86
+# processor ocerz translates for (libcorecrypto chooses its routines by it).
+special __get_cpu_capabilities cpu_capabilities
+fn __dispatch_is_multithreaded _dispatch_is_multithreaded B()
+fn __dispatch_is_fork_of_multithreaded_parent _dispatch_is_fork_of_multithreaded_parent B()
+fn _dispatch_source_cancel_and_wait dispatch_source_cancel_and_wait v(p)
+fn _xpc_copy_entitlement_for_self xpc_copy_entitlement_for_self p(p)
+fn __qtn_file_alloc _qtn_file_alloc p()
+fn __qtn_file_free _qtn_file_free v(p)
+fn __qtn_file_init_with_fd _qtn_file_init_with_fd i(pi)
+fn __qtn_file_init_with_path _qtn_file_init_with_path i(pp)
+fn __qtn_file_apply_to_fd _qtn_file_apply_to_fd i(pi)
+fn __qtn_file_apply_to_path _qtn_file_apply_to_path i(pp)
+special _sandbox_init sandbox_init
+special _sandbox_init_with_parameters sandbox_init_with_parameters
+fn _sandbox_extension_consume sandbox_extension_consume l(p)
+fn _sandbox_extension_issue_file sandbox_extension_issue_file p(ppu)
+fn _sandbox_extension_release sandbox_extension_release i(l)
+special ___sandbox_ms sandbox_ms
+special _sandbox_check sandbox_check
+fn _dns_configuration_notify_key dns_configuration_notify_key p()
+fn _dns_configuration_copy dns_configuration_copy p()
+fn _dns_configuration_free dns_configuration_free v(p)
+special _abort_report_np abort_report
+
+stub _*printf* override
+stub _*scanf* override
+
+special _fork fork
+special _vfork fork
+special _execve execve
+special _execv execv
+special _execvp execvp
+special _execvP execvP
+special _execl execl
+special _execle execle
+special _execlp execlp
+special _posix_spawn posix_spawn
+special _posix_spawnp posix_spawnp
+special _system system
+special _system$NOCANCEL system
+special _popen popen
+special _popen$DARWIN_EXTSN popen
+special _pclose pclose
+special _mmap mmap
+special _munmap munmap
+special _mprotect mprotect
+special _madvise madvise
+special _mach_vm_allocate vm_allocate
+special _mach_vm_deallocate vm_deallocate
+special _mach_vm_protect vm_protect
+special _vm_allocate vm_allocate
+special _vm_deallocate vm_deallocate
+special _vm_protect vm_protect
+special _setjmp setjmp
+special __setjmp _setjmp
+special _sigsetjmp sigsetjmp
+special _longjmp longjmp
+special __longjmp _longjmp
+special _siglongjmp siglongjmp
+special _open open
+special _open$NOCANCEL open_nocancel
+special _openat openat
+special _openat$NOCANCEL openat_nocancel
+special _open_dprotected_np open_dprotected_np
+special _openat_dprotected_np openat_dprotected_np
+special _guarded_open_np guarded_open_np
+special ___udivti3 udivti3
+special ___umodti3 umodti3
+special ___udivmodti4 udivmodti4
+special ___divti3 divti3
+special ___modti3 modti3
+special ___clzti2 clzti2
+special ___fixdfti fixdfti
+special ___fixsfti fixsfti
+special ___fixunsdfti fixunsdfti
+special ___fixunssfti fixunssfti
+special _guarded_open_dprotected_np guarded_open_dprotected_np
+special _fcntl fcntl
+special _fcntl$NOCANCEL fcntl_nocancel
+special _ioctl ioctl
+special _sem_open sem_open
+special _shm_open shm_open
+special _semctl semctl
+special _ulimit ulimit
+fn _csops csops i(iupL)
+# What libswiftos builds an os_log or os_signpost message with, declared in
+# no header.  Each was first called from an arm64 program.  _os_log_pack_size
+# takes the size of the encoded arguments and answers the size of the pack
+# that holds them, 72 bytes more.  _os_log_pack_fill takes the pack, its size,
+# the saved errno, the caller's image and the format, and answers where in the
+# pack the encoded arguments go; _os_signpost_pack_fill takes the signpost's
+# name and identifier after those.  os_log_pack_send and
+# _os_signpost_pack_send take the pack, the log and a one-byte type.
+fn __os_log_pack_size _os_log_pack_size L(L)
+fn __os_log_pack_fill _os_log_pack_fill p(pLipp)
+fn _os_log_pack_send os_log_pack_send v(ppB)
+fn __os_signpost_pack_fill _os_signpost_pack_fill p(pLipppL)
+fn __os_signpost_pack_send _os_signpost_pack_send v(ppB)
+
+library /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+fn __CFCopySupplementalVersionDictionary _CFCopySupplementalVersionDictionary p()
+fn _NSGetSizeAndAlignment NSGetSizeAndAlignment p(ppp)
+# Private functions Apple's own Swift code calls and no header declares: the
+# Swift runtime of the x86_64 cache and Foundation's Swift half reach them
+# (src/cacheguest.c).  Each was first called from an arm64 program to see what
+# it takes and answers.  _NSIsNSString takes one object,
+# _foundation_swift_nsurl_feature_enabled nothing, and
+# _CFNotificationCenterInitializeDependentNotificationIfNecessary a
+# notification's name.  _CFStringCreateTaggedPointerString makes an arm64
+# tagged pointer of a short ASCII string and answers NULL for one that does
+# not fit, on which the Swift runtime makes a string object instead; here it
+# answers NULL always, because x86_64 Swift code looks for a tagged pointer's
+# tag in another bit.  __CFStringIsCF takes a string and four places to
+# write to, and answers whether the string is CoreFoundation's own.  The
+# fourth place always gets a byte saying whether it is a constant string; for
+# CoreFoundation's own the first gets a byte saying whether it is mutable, the
+# second its length as eight bytes, and the third a byte saying whether its
+# storage is eight bits a character.
+fn __NSIsNSString _NSIsNSString B(p)
+fn __foundation_swift_nsurl_feature_enabled _foundation_swift_nsurl_feature_enabled B()
+fn __CFNotificationCenterInitializeDependentNotificationIfNecessary _CFNotificationCenterInitializeDependentNotificationIfNecessary v(p)
+special __CFStringCreateTaggedPointerString nothing
+fn ___CFStringIsCF __CFStringIsCF B(ppppp)
+
+data ___CFConstantStringClassReference __CFConstantStringClassReference
+special _CFStringCreateWithFormat CFStringCreateWithFormat
+special _CFStringAppendFormat CFStringAppendFormat
+special _CFStringCreateWithFormatAndArguments CFStringCreateWithFormatAndArguments
+special _CFStringAppendFormatAndArguments CFStringAppendFormatAndArguments
+special _CFCalendarComposeAbsoluteTime cf_calendar_compose
+special _CFCalendarDecomposeAbsoluteTime cf_calendar_decompose
+special _CFCalendarAddComponents cf_calendar_add
+special _CFCalendarGetComponentDifference cf_calendar_difference
+special _CFUUIDGetConstantUUIDWithBytes cfuuid_constant
+special _CFUUIDCreateWithBytes cfuuid_create
+
+shape CFArrayCallBacks 0 5 - p(pp) v(pp) p(p) B(pp)
+shape CFDictionaryKeyCallBacks 0 6 - p(pp) v(pp) p(p) B(pp) L(p)
+shape CFDictionaryValueCallBacks 0 5 - p(pp) v(pp) p(p) B(pp)
+shape CFSetCallBacks 0 6 - p(pp) v(pp) p(p) B(pp) L(p)
+shape CFBinaryHeapCallBacks 0 5 - p(pp) v(pp) p(p) l(ppp)
+shape CFBinaryHeapCompareContext 0 5 - - p(p) v(p) p(p)
+shape CFAllocatorContext 0 9 - - p(p) v(p) p(p) p(lLp) p(plLp) v(pp) l(lLp)
+shape CFRunLoopTimerContext 0 5 - - p(p) v(p) p(p)
+shape CFRunLoopObserverContext 0 5 - - p(p) v(p) p(p)
+shape CFRunLoopSourceContext 0 10 - - p(p) v(p) p(p) B(pp) L(p) v(ppp) v(ppp) v(p)
+shape CFRunLoopSourceContext 1 9 - - p(p) v(p) p(p) B(pp) L(p) u(p) p(plpp)
+shape CFStreamClientContext 0 5 - - p(p) v(p) p(p)
+shape CFMachPortContext 0 5 - - p(p) v(p) p(p)
+shape CFMessagePortContext 0 5 - - p(p) v(p) p(p)
+shape CFSocketContext 0 5 - - p(p) v(p) p(p)
+shape CFFileDescriptorContext 0 5 - - p(p) v(p) p(p)
+
+struct _CFArrayCreate 3 CFArrayCallBacks
+struct _CFArrayCreateMutable 2 CFArrayCallBacks
+struct _CFDictionaryCreate 4 CFDictionaryKeyCallBacks
+struct _CFDictionaryCreate 5 CFDictionaryValueCallBacks
+struct _CFDictionaryCreateMutable 2 CFDictionaryKeyCallBacks
+struct _CFDictionaryCreateMutable 3 CFDictionaryValueCallBacks
+struct _CFSetCreate 3 CFSetCallBacks
+struct _CFSetCreateMutable 2 CFSetCallBacks
+struct _CFBinaryHeapCreate 2 CFBinaryHeapCallBacks
+struct _CFBinaryHeapCreate 3 CFBinaryHeapCompareContext
+struct _CFAllocatorCreate 1 CFAllocatorContext
+struct _CFRunLoopTimerCreate 6 CFRunLoopTimerContext
+struct _CFRunLoopObserverCreate 5 CFRunLoopObserverContext
+struct _CFRunLoopSourceCreate 2 CFRunLoopSourceContext
+struct _CFReadStreamSetClient 3 CFStreamClientContext
+struct _CFWriteStreamSetClient 3 CFStreamClientContext
+struct _CFMachPortCreate 2 CFMachPortContext
+struct _CFMachPortCreateWithPort 3 CFMachPortContext
+struct _CFMessagePortCreateLocal 3 CFMessagePortContext
+struct _CFSocketCreate 6 CFSocketContext
+struct _CFSocketCreateWithNative 4 CFSocketContext
+struct _CFSocketCreateWithSocketSignature 4 CFSocketContext
+struct _CFSocketCreateConnectedToSocketSignature 4 CFSocketContext
+struct _CFFileDescriptorCreate 4 CFFileDescriptorContext
+
+library /usr/lib/libobjc.A.dylib
+
+special _objc_msgSend objc_msgSend
+special _objc_msgSendSuper objc_msgSendSuper
+special _objc_msgSendSuper2 objc_msgSendSuper2
+special _objc_msgSend_stret objc_msgSend_stret
+special _objc_msgSendSuper_stret objc_msgSendSuper_stret
+special _objc_msgSendSuper2_stret objc_msgSendSuper2_stret
+special _objc_msgSend_fpret objc_msgSend_fpret
+special _objc_msgSend_fp2ret objc_msgSend_fp2ret
+special _objc_setUncaughtExceptionHandler objc_setUncaughtExceptionHandler
+
+stub _objc_msgSend* override
+stub _objc_msgLookup* override
+stub _method_invoke* override
+stub __objc_msgForward* override
+stub _objc_setForwardHandler override
+stub _objc_msgLookupSuper2_stret override
+stub _objc_msgLookup_fp2ret override
+stub _objc_msgLookup_fpret override
+stub _objc_msgLookup_stret override
+special _objc_msgSendSuper2_fixup objc_msgSendSuper2_fixup
+stub _objc_msgSendSuper2_stret_debug override
+special _objc_msgSendSuper2_stret_fixup objc_msgSendSuper2_stret_fixup
+special _objc_msgSend_fixup objc_msgSend_fixup
+stub _objc_msgSend_fp2ret_debug override
+stub _objc_msgSend_fp2ret_fixup override
+stub _objc_msgSend_fpret_debug override
+stub _objc_msgSend_fpret_fixup override
+stub _objc_msgSend_stret_debug override
+special _objc_msgSend_stret_fixup objc_msgSend_stret_fixup
+
+special _objc_exception_throw objc_exception_throw
+special _objc_exception_rethrow objc_exception_rethrow
+special ___objc_personality_v0 objc_personality_v0
+special _objc_begin_catch objc_begin_catch
+special _objc_end_catch objc_end_catch
+special _objc_terminate objc_terminate
+stub _objc_addExceptionHandler override
+stub _objc_removeExceptionHandler override
+var _OBJC_EHTYPE_id 24 objc_ehtype
+var _objc_ehtype_vtable 80 objc_ehtype_vtable
+data __objc_empty_cache _objc_empty_cache
+var __objc_empty_vtable 8 zero
+
+stub __objc_setHook_* override
+special _objc_setHook_getClass objc_setHook_getClass
+special _objc_setHook_getImageName objc_setHook_getImageName
+special _objc_setHook_lazyClassNamer objc_setHook_lazyClassNamer
+special _objc_addLoadImageFunc objc_addLoadImageFunc
+special _objc_addLoadImageFunc2 objc_addLoadImageFunc2
+special _objc_readClassPair objc_readClassPair
+special __objc_realizeClassFromSwift objc_realizeClassFromSwift
+fn __objc_supportsLazyRealization _objc_supportsLazyRealization B()
+special _objc_getClass objc_getClass
+special _objc_lookUpClass objc_lookUpClass
+special _objc_getRequiredClass objc_getRequiredClass
+special _objc_getMetaClass objc_getMetaClass
+special _class_setSuperclass class_setSuperclass
+stub __objc_init override
+stub __objc_map_images override
+stub __objc_load_image override
+
+special _class_addMethod class_addMethod
+stub _class_addMethodsBulk override
+special _class_replaceMethod class_replaceMethod
+special _class_getMethodImplementation class_getMethodImplementation
+special _method_getImplementation method_getImplementation
+stub _class_replaceMethodsBulk override
+special _method_setImplementation method_setImplementation
+stub __method_setImplementationRawUnsafe override
+special _imp_implementationWithBlock imp_implementationWithBlock
+special _imp_getBlock imp_getBlock
+special _imp_removeBlock imp_removeBlock
+fn _class_addIvar class_addIvar b(ppLBp)
+special _objc_allocateClassPair objc_allocateClassPair
+fn _objc_registerClassPair objc_registerClassPair v(p)
+
+fn __objc_autoreleasePoolPop _objc_autoreleasePoolPop v(p)
+fn __objc_autoreleasePoolPrint _objc_autoreleasePoolPrint v()
+fn __objc_autoreleasePoolPush _objc_autoreleasePoolPush p()
+fn __objc_rootAutorelease _objc_rootAutorelease p(p)
+special _objc_alloc objc_alloc
+special _objc_allocWithZone objc_allocWithZone
+special _objc_alloc_init objc_alloc_init
+fn _objc_autorelease objc_autorelease p(p)
+fn _objc_autoreleasePoolPop objc_autoreleasePoolPop v(p)
+fn _objc_autoreleasePoolPush objc_autoreleasePoolPush p()
+fn _objc_autoreleaseReturnValue objc_autoreleaseReturnValue p(p)
+fn _objc_claimAutoreleasedReturnValue objc_claimAutoreleasedReturnValue p(p)
+fn _objc_copyCppObjectAtomic objc_copyCppObjectAtomic v(ppc{v(pp)})
+fn _objc_copyStruct objc_copyStruct v(pplbb)
+fn _objc_copyWeak objc_copyWeak v(pp)
+fn _objc_destroyWeak objc_destroyWeak v(p)
+fn _objc_getProperty objc_getProperty p(pplb)
+fn _objc_initWeak objc_initWeak p(pp)
+fn _objc_initWeakOrNil objc_initWeakOrNil p(pp)
+fn _objc_loadWeakRetained objc_loadWeakRetained p(p)
+fn _objc_moveWeak objc_moveWeak v(pp)
+special _objc_opt_class objc_opt_class
+fn _objc_opt_isKindOfClass objc_opt_isKindOfClass b(pp)
+fn _objc_opt_new objc_opt_new p(p)
+fn _objc_opt_respondsToSelector objc_opt_respondsToSelector b(pp)
+special _objc_opt_self objc_opt_self
+special _objc_release objc_release
+fn _objc_retain objc_retain p(p)
+fn _objc_retainAutorelease objc_retainAutorelease p(p)
+fn _objc_retainAutoreleaseReturnValue objc_retainAutoreleaseReturnValue p(p)
+fn _objc_retainAutoreleasedReturnValue objc_retainAutoreleasedReturnValue p(p)
+fn _objc_retain_autorelease objc_retain_autorelease p(p)
+fn _objc_setProperty objc_setProperty v(pplpbb)
+fn _objc_setProperty_atomic objc_setProperty_atomic v(pppl)
+fn _objc_setProperty_atomic_copy objc_setProperty_atomic_copy v(pppl)
+fn _objc_setProperty_nonatomic objc_setProperty_nonatomic v(pppl)
+fn _objc_setProperty_nonatomic_copy objc_setProperty_nonatomic_copy v(pppl)
+fn _objc_storeStrong objc_storeStrong v(pp)
+fn _objc_storeWeakOrNil objc_storeWeakOrNil p(pp)
+fn _objc_unsafeClaimAutoreleasedReturnValue objc_unsafeClaimAutoreleasedReturnValue p(p)
+#
+# Garbage collection's write and read barriers, which -fobjc-gc code calls for
+# every store of an object pointer into a global, an ivar or through a
+# pointer (Sequel Pro's FeedbackReporter framework).  With no collector they
+# are plain assignments, and arm64's libobjc still exports them.
+fn _objc_assign_global objc_assign_global p(pp)
+fn _objc_assign_ivar objc_assign_ivar p(ppl)
+fn _objc_assign_strongCast objc_assign_strongCast p(pp)
+fn _objc_assign_threadlocal objc_assign_threadlocal p(pp)
+fn _objc_assign_weak objc_assign_weak p(pp)
+fn _objc_read_weak objc_read_weak p(p)
+fn _objc_memmove_collectable objc_memmove_collectable p(ppL)
+fn _objc_collectingEnabled objc_collectingEnabled b()
+
+library /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+
+special _NSLog NSLog
+special _NSLogv NSLogv
+special __NSDictionaryOfVariableBindings dictionary_of_variable_bindings
+special _NSGetUncaughtExceptionHandler NSGetUncaughtExceptionHandler
+special _NSClassFromString NSClassFromString
+# NSCreateMapTable and NSCreateHashTable take their callback structures by
+# value (src/bridge.c, br_ns_create_map_table).
+special _NSCreateMapTable ns_create_map_table
+special _NSCreateMapTableWithZone ns_create_map_table_with_zone
+special _NSCreateHashTable ns_create_hash_table
+special _NSCreateHashTableWithZone ns_create_hash_table_with_zone
+stub _NSFrameAddress override
+stub _NSReturnAddress override
+stub _NSCountFrames override
+
+library /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+
+shape CGDataProviderDirectCallbacks 0 5 - p(p) v(pp) L(pplL) v(p)
+shape CGDataProviderSequentialCallbacks 0 5 - L(ppL) l(pl) v(p) v(p)
+shape CGFunctionCallbacks 0 3 - v(ppp) v(p)
+shape CGPSConverterCallbacks 0 8 - v(p) v(pB) v(pLp) v(pLp) v(p) v(pp) v(p)
+
+struct _CGDataProviderCreateDirect 2 CGDataProviderDirectCallbacks
+struct _CGDataProviderCreateSequential 1 CGDataProviderSequentialCallbacks
+struct _CGFunctionCreate 5 CGFunctionCallbacks
+struct _CGPSConverterCreate 1 CGPSConverterCallbacks
+special _CGDataConsumerCreate cg_data_consumer_create
+special _CGPatternCreate cg_pattern_create
+
+library /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+
+stub _NSAccessibilityRaiseBadArgumentException override
+
+# ---- Blocks ----
+# A block a guest compiled has x86 code in its invoke word and in its
+# descriptor's copy and dispose helpers, and in native mode its isa is the
+# native class, because __NSConcreteStackBlock and its siblings bind to the
+# host's own variables.  A block parameter or result of a function crosses as
+# class k, with the block type's own signature in the braces, and src/blocks.c
+# wraps the block for the other side.  The runtime functions a guest imports
+# are libclosure's, and the native ones are right for every block but one: a
+# guest stack block, whose copy helper _Block_copy would call as arm64 code, and
+# a __block variable still on the stack whose keep helper _Block_object_assign
+# would.  So _Block_copy, and objc_retainBlock, which is the same function,
+# are special records whose handler copies a guest stack block guest-side and
+# gives the heap copy a descriptor whose helpers are callback slots, and
+# _Block_object_assign is one that does the same for its block and __block
+# cases and hands every other case to the native function.  _Block_release and
+# _Block_object_dispose cross by rule: the heap blocks and __block variables
+# they free have helpers native code can call, whichever side made them.
+# _NSConcreteStackBlock and the other classes stay data bound to the native
+# variables, so a guest block is a native object that native code can retain.
+
+library /usr/lib/libSystem.B.dylib
+
+special __Block_copy Block_copy
+special __Block_object_assign Block_object_assign
+
+library /usr/lib/libobjc.A.dylib
+
+special _objc_retainBlock Block_copy
+
+library /System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork
+
+shape CFHostClientContext 0 5 - - p(p) v(p) p(p)
+shape CFNetServiceClientContext 0 5 - - p(p) v(p) p(p)
+shape CFStreamClientContext 0 5 - - p(p) v(p) p(p)
+
+struct _CFHostSetClient 2 CFHostClientContext
+struct _CFNetServiceBrowserCreate 2 CFNetServiceClientContext
+struct _CFNetServiceMonitorCreate 3 CFNetServiceClientContext
+struct _CFNetServiceSetClient 2 CFNetServiceClientContext
+struct _CFNetworkExecuteProxyAutoConfigurationScript 3 CFStreamClientContext
+struct _CFNetworkExecuteProxyAutoConfigurationURL 3 CFStreamClientContext
+
+library /System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
+
+shape SCDynamicStoreContext 0 5 - - p(p) v(p) p(p)
+shape SCNetworkConnectionContext 0 5 - - p(p) v(p) p(p)
+shape SCNetworkReachabilityContext 0 5 - - p(p) v(p) p(p)
+shape SCPreferencesContext 0 5 - - p(p) v(p) p(p)
+
+struct _SCDynamicStoreCreate 3 SCDynamicStoreContext
+struct _SCDynamicStoreCreateWithOptions 4 SCDynamicStoreContext
+struct _SCNetworkConnectionCreateWithServiceID 3 SCNetworkConnectionContext
+struct _SCNetworkReachabilitySetCallback 2 SCNetworkReachabilityContext
+struct _SCPreferencesSetCallback 2 SCPreferencesContext
+
+library /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+
+# LaunchServices' open calls start programs, and a guest must not start an
+# Intel one outside ocerz, so they are stubs.  The two that take URLs are what
+# a program opens a web page, a document or a folder with, which starts none
+# of its own code: their handlers cross the call, and refuse it by name only
+# when what it names is a program, or an application whose program is, with
+# x86 code and no arm64 code.
+stub _LSOpen* process-launch
+special _LSOpenCFURLRef ls_open_cfurl
+special _LSOpenFromURLSpec ls_open_from_url_spec
+
+library /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+
+fn __CGSDefaultConnection _CGSDefaultConnection i()
+fn _CGDisplayBitsPerPixel CGDisplayBitsPerPixel L(u)
+fn _CGDisplayBitsPerSample CGDisplayBitsPerSample L(u)
+fn _CGDisplaySamplesPerPixel CGDisplaySamplesPerPixel L(u)
+fn _CGDisplayBytesPerRow CGDisplayBytesPerRow L(u)
+fn _CGDisplayBaseAddress CGDisplayBaseAddress p(u)
+fn _CGSMainConnectionID CGSMainConnectionID i()
+fn _CGDisplayUsesForceToGray CGDisplayUsesForceToGray B()
+fn _CGFontRenderingGetFontSmoothingDisabled CGFontRenderingGetFontSmoothingDisabled B()
+fn _CGSSetDenyWindowServerConnections CGSSetDenyWindowServerConnections i(B)
+fn _CGSSetWindowAlpha CGSSetWindowAlpha i(iuf)
+fn _CGSSetWindowTransform CGSSetWindowTransform i(iu{dddddd})
+fn _CGSSetWindowWarp CGSSetWindowWarp i(iuiip)
+fn _CGDirectDisplayCopyCurrentMetalDevice CGDirectDisplayCopyCurrentMetalDevice p(u)
+
+library /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+
+fn __CFCopySystemVersionDictionary _CFCopySystemVersionDictionary p()
+fn __CFURLCopyPropertyListRepresentation _CFURLCopyPropertyListRepresentation p(p)
+fn __CFURLCreateFromPropertyListRepresentation _CFURLCreateFromPropertyListRepresentation p(pp)
+fn _CFStringGetRangeOfCharacterClusterAtIndex CFStringGetRangeOfCharacterClusterAtIndex {ll}(pll)
+
+library /System/Library/Frameworks/CoreText.framework/Versions/A/CoreText
+
+fn _CTFontDescriptorIsSystemUIFont CTFontDescriptorIsSystemUIFont B(p)
+
+# CTRunDelegateCreate copies its callbacks: tested natively, a structure
+# rewritten right after the call, and a line then laid out with the delegate,
+# asked the first set for the run's ascent.
+
+shape CTRunDelegateCallbacks 1 5 - v(p) d(p) d(p) d(p)
+
+struct _CTRunDelegateCreate 0 CTRunDelegateCallbacks
+
+library /System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices
+
+fn _AXValueGetTypeID AXValueGetTypeID L()
+fn _SetApplicationIsDaemon SetApplicationIsDaemon h(B)
+
+library /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+
+fn __NSInitializeKillRing _NSInitializeKillRing v()
+fn __NSNewKillRingSequence _NSNewKillRingSequence v()
+fn __NSSetKillRingToYankedState _NSSetKillRingToYankedState v()
+fn __NSAppendToKillRing _NSAppendToKillRing v(p)
+fn __NSYankFromKillRing _NSYankFromKillRing p()
+
+library /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+
+fn __LSSetApplicationLaunchServicesServerConnectionStatus _LSSetApplicationLaunchServicesServerConnectionStatus p(Lk{B(p)})
+fn _MDItemSetAttribute MDItemSetAttribute B(ppp)
+fn __CSCheckFixDisable _CSCheckFixDisable B(i)
+fn _FSEventStreamCreate FSEventStreamCreate p(pc{v(ppLppp)}ppLdu)
+fn _FSEventStreamCreateRelativeToDevice FSEventStreamCreateRelativeToDevice p(pc{v(ppLppp)}pippLdu)
+
+shape FSEventStreamContext 0 5 - - p(p) v(p) p(p)
+
+struct _FSEventStreamCreate 2 FSEventStreamContext
+struct _FSEventStreamCreateRelativeToDevice 2 FSEventStreamContext
+
+library /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+
+fn _IODisplayCreateInfoDictionary IODisplayCreateInfoDictionary p(uu)
+# IOCreatePlugInInterfaceForService hands back a table of arm64 functions x86
+# code would call directly, so its handler refuses every service, and Feral's
+# HID pad scan skips the pad where a stub would end the process (src/bridge.c).
+special _IOCreatePlugInInterfaceForService io_create_plugin_interface
+
+shape SCDynamicStoreContext 0 5 - - p(p) v(p) p(p)
+
+struct _SCDynamicStoreCreate 3 SCDynamicStoreContext
+
+library /usr/lib/libsandbox.1.dylib
+
+fn _sandbox_create_params sandbox_create_params p()
+fn _sandbox_set_param sandbox_set_param i(ppp)
+fn _sandbox_free_params sandbox_free_params v(p)
+fn _sandbox_compile_string sandbox_compile_string p(ppp)
+special _sandbox_apply sandbox_apply
+fn _sandbox_free_profile sandbox_free_profile v(p)
+
+library /usr/lib/libobjc.A.dylib
+
+special _objc_setExceptionPreprocessor objc_setExceptionPreprocessor
+
+# objc_loadClassref is what the compiler calls for a class it may not find at
+# run time: it takes the address of the reference and answers the class there
+# or nil.  objc-internal.h declares it and the SDK does not ship that header.
+fn _objc_loadClassref objc_loadClassref p(p)
+
+# __res_9_state answers the resolver state _res names.  It is a structure with
+# two hooks no shape describes, but Wine's dnsapi.so reads and sets only its
+# options, servers and search list in place, never the hooks, and its layout
+# is the same on both sides.
+
+library /usr/lib/libresolv.9.dylib
+
+fn ___res_9_state __res_9_state p()
+fn _res_9_ninit res_9_ninit i(p)
+fn _res_9_ndestroy res_9_ndestroy v(p)
+fn _res_9_nclose res_9_nclose v(p)
+fn _res_9_getservers res_9_getservers i(ppi)
+
+library /usr/lib/libz.1.dylib
+
+inplace _deflate 0 64 p(puu)
+inplace _deflate 0 72 v(pp)
+inplace _deflateBound 0 64 p(puu)
+inplace _deflateBound 0 72 v(pp)
+inplace _deflateCopy 0 64 p(puu)
+inplace _deflateCopy 0 72 v(pp)
+inplace _deflateCopy 1 64 p(puu)
+inplace _deflateCopy 1 72 v(pp)
+inplace _deflateEnd 0 64 p(puu)
+inplace _deflateEnd 0 72 v(pp)
+inplace _deflateGetDictionary 0 64 p(puu)
+inplace _deflateGetDictionary 0 72 v(pp)
+inplace _deflateInit2_ 0 64 p(puu)
+inplace _deflateInit2_ 0 72 v(pp)
+inplace _deflateInit_ 0 64 p(puu)
+inplace _deflateInit_ 0 72 v(pp)
+inplace _deflateParams 0 64 p(puu)
+inplace _deflateParams 0 72 v(pp)
+inplace _deflatePending 0 64 p(puu)
+inplace _deflatePending 0 72 v(pp)
+inplace _deflatePrime 0 64 p(puu)
+inplace _deflatePrime 0 72 v(pp)
+inplace _deflateReset 0 64 p(puu)
+inplace _deflateReset 0 72 v(pp)
+inplace _deflateResetKeep 0 64 p(puu)
+inplace _deflateResetKeep 0 72 v(pp)
+inplace _deflateSetDictionary 0 64 p(puu)
+inplace _deflateSetDictionary 0 72 v(pp)
+inplace _deflateSetHeader 0 64 p(puu)
+inplace _deflateSetHeader 0 72 v(pp)
+inplace _deflateTune 0 64 p(puu)
+inplace _deflateTune 0 72 v(pp)
+inplace _inflate 0 64 p(puu)
+inplace _inflate 0 72 v(pp)
+inplace _inflateBack 0 64 p(puu)
+inplace _inflateBack 0 72 v(pp)
+inplace _inflateBackEnd 0 64 p(puu)
+inplace _inflateBackEnd 0 72 v(pp)
+inplace _inflateBackInit_ 0 64 p(puu)
+inplace _inflateBackInit_ 0 72 v(pp)
+inplace _inflateCodesUsed 0 64 p(puu)
+inplace _inflateCodesUsed 0 72 v(pp)
+inplace _inflateCopy 0 64 p(puu)
+inplace _inflateCopy 0 72 v(pp)
+inplace _inflateCopy 1 64 p(puu)
+inplace _inflateCopy 1 72 v(pp)
+inplace _inflateEnd 0 64 p(puu)
+inplace _inflateEnd 0 72 v(pp)
+inplace _inflateGetDictionary 0 64 p(puu)
+inplace _inflateGetDictionary 0 72 v(pp)
+inplace _inflateGetHeader 0 64 p(puu)
+inplace _inflateGetHeader 0 72 v(pp)
+inplace _inflateInit2_ 0 64 p(puu)
+inplace _inflateInit2_ 0 72 v(pp)
+inplace _inflateInit_ 0 64 p(puu)
+inplace _inflateInit_ 0 72 v(pp)
+inplace _inflateMark 0 64 p(puu)
+inplace _inflateMark 0 72 v(pp)
+inplace _inflatePrime 0 64 p(puu)
+inplace _inflatePrime 0 72 v(pp)
+inplace _inflateReset 0 64 p(puu)
+inplace _inflateReset 0 72 v(pp)
+inplace _inflateReset2 0 64 p(puu)
+inplace _inflateReset2 0 72 v(pp)
+inplace _inflateResetKeep 0 64 p(puu)
+inplace _inflateResetKeep 0 72 v(pp)
+inplace _inflateSetDictionary 0 64 p(puu)
+inplace _inflateSetDictionary 0 72 v(pp)
+inplace _inflateSync 0 64 p(puu)
+inplace _inflateSync 0 72 v(pp)
+inplace _inflateSyncPoint 0 64 p(puu)
+inplace _inflateSyncPoint 0 72 v(pp)
+inplace _inflateUndermine 0 64 p(puu)
+inplace _inflateUndermine 0 72 v(pp)
+inplace _inflateValidate 0 64 p(puu)
+inplace _inflateValidate 0 72 v(pp)
+
+library /usr/lib/libbz2.1.0.dylib
+
+opaque __sFILE
+
+inplace _BZ2_bzCompress 0 56 p(pii)
+inplace _BZ2_bzCompress 0 64 v(pp)
+inplace _BZ2_bzCompressEnd 0 56 p(pii)
+inplace _BZ2_bzCompressEnd 0 64 v(pp)
+inplace _BZ2_bzCompressInit 0 56 p(pii)
+inplace _BZ2_bzCompressInit 0 64 v(pp)
+inplace _BZ2_bzDecompress 0 56 p(pii)
+inplace _BZ2_bzDecompress 0 64 v(pp)
+inplace _BZ2_bzDecompressEnd 0 56 p(pii)
+inplace _BZ2_bzDecompressEnd 0 64 v(pp)
+inplace _BZ2_bzDecompressInit 0 56 p(pii)
+inplace _BZ2_bzDecompressInit 0 64 v(pp)
+
+# Secure Transport.  SSLCipherSuite is 32 bits wide on x86_64 and 16 on arm64,
+# so the four calls that take one, or an array of them, would hand native code
+# the wrong width; their handlers copy through a buffer of the host's width,
+# widening what native code fills in and narrowing what the guest hands over.
+
+library /System/Library/Frameworks/Security.framework/Versions/A/Security
+
+# SecTrustedApplicationPriv.h's: a description, a requirement, and where the
+# application goes.
+fn _SecTrustedApplicationCreateFromRequirement SecTrustedApplicationCreateFromRequirement i(ppp)
+special _SSLGetSupportedCiphers ssl_get_supported_ciphers
+special _SSLGetEnabledCiphers ssl_get_enabled_ciphers
+special _SSLSetEnabledCiphers ssl_set_enabled_ciphers
+special _SSLGetNegotiatedCipher ssl_get_negotiated_cipher
+
+library /usr/lib/libedit.3.dylib
+
+opaque __sFILE
+
+# The developer tool shims in /usr/bin hand their name and arguments to
+# libxcselect, which runs the real tool through xcrun; under the host's
+# libxcselect that replaces the process with the native tool.
+
+library /usr/lib/libxcselect.dylib
+
+fn _xcselect_invoke_xcrun xcselect_invoke_xcrun v(pipi)
+
+library /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+
+var _OBJC_EHTYPE_$_NSException 24 objc_ehtype
+
+# Exports no header declares, with the signatures CoreFoundation's own source
+# gives them.
+fn _CFHashBytes CFHashBytes L(pl)
+fn _CFStringHashCString CFStringHashCString L(pl)
+fn _CFStringHashNSString CFStringHashNSString L(p)
+fn __CFBundleFlushBundleCaches _CFBundleFlushBundleCaches v(p)
+
+library /System/Library/Frameworks/CloudKit.framework/Versions/A/CloudKit
+
+var _OBJC_EHTYPE_$_CKException 24 objc_ehtype
+
+# GSS and Kerberos lay their structures out under pack(2) on x86, which moves
+# a gss_OID_desc's pointer from offset eight to four.  Their descriptors, and
+# Kerberos's pointers to descriptors and descriptor sets, are variables holding
+# x86 copies of the host's (src/vdylib.c).
+
+library /System/Library/Frameworks/GSS.framework/Versions/A/GSS
+
+var ___gss_*_oid_desc 12 gss_oid_desc
+
+library /System/Library/Frameworks/Kerberos.framework/Versions/A/Kerberos
+
+var _GSS_C_NT_* 8 gss_oid_ptr
+var _GSS_KRB5_NT_PRINCIPAL_NAME 8 gss_oid_ptr
+var _gss_mech_krb5 8 gss_oid_ptr
+var _gss_mech_krb5_old 8 gss_oid_ptr
+var _gss_nt_* 8 gss_oid_ptr
+var _gss_mech_set_krb5* 8 gss_oid_set_ptr
+
+# AudioDeviceCreateIOProcID and its block form hand back an AudioDeviceIOProcID,
+# which is typed as a function pointer and is only ever handed back to
+# AudioDeviceStart, AudioDeviceStop and AudioDeviceDestroyIOProcID, whose
+# callback arguments let a native value through unchanged.  So the pointer to
+# it crosses as a plain pointer.
+
+library /System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio
+
+fn _AudioDeviceCreateIOProcID AudioDeviceCreateIOProcID i(uc{i(upppppp)}pp)
+fn _AudioDeviceCreateIOProcIDWithBlock AudioDeviceCreateIOProcIDWithBlock i(pupk{v(ppppp)})
+
+# VTDecompressionSessionCreate takes a VTDecompressionOutputCallbackRecord, a
+# callback and its refcon with no version word, so no shape describes it; its
+# handler converts a copy, which the session keeps (src/bridge.c).
+
+# CVMetalTextureCache.h declares these only to Objective-C, for the Metal
+# device and texture among their arguments, and CoreVideo's database is read
+# as C.  Objects cross as pointers.
+library /System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo
+
+fn _CVMetalTextureCacheCreate CVMetalTextureCacheCreate i(ppppp)
+fn _CVMetalTextureCacheCreateTextureFromImage CVMetalTextureCacheCreateTextureFromImage i(ppppLLLLp)
+fn _CVMetalTextureCacheFlush CVMetalTextureCacheFlush v(pL)
+fn _CVMetalTextureCacheGetTypeID CVMetalTextureCacheGetTypeID L()
+fn _CVMetalTextureGetTexture CVMetalTextureGetTexture p(p)
+fn _CVMetalTextureGetTypeID CVMetalTextureGetTypeID L()
+fn _CVMetalTextureIsFlipped CVMetalTextureIsFlipped B(p)
+
+library /System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox
+
+special _VTDecompressionSessionCreate vt_decompression_session_create
+
+# CMBlockBufferCustomBlockSource is under pack(4), its two function pointers at
+# offsets 4 and 12, which no word-based shape can name.  CoreMedia copies it:
+# tested natively, a structure rewritten right after the constructor still had
+# the first set allocate and free the block.  Its three takers have handlers
+# that bind a copy by offset (src/bridge.c).
+
+library /System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia
+
+special _CMBlockBufferCreateWithMemoryBlock cm_block_buffer_create_with_memory_block
+special _CMBlockBufferAppendMemoryBlock cm_block_buffer_append_memory_block
+special _CMBlockBufferCreateContiguous cm_block_buffer_create_contiguous
+
+# sqlite3_config and sqlite3_db_config are variadic, but each op names the
+# arguments that follow it, as sqlite3.h lists them, so each has a handler
+# that reads those and calls the host through its variadic convention.  The
+# ops that install a table of functions are refused by name.
+
+# libxml2's parser context, XPath context, input and output buffers and
+# encoding handler hold function pointers, and libxml2 builds every one of
+# them itself: xmlNewParserCtxt, xmlXPathNewContext, xmlAllocOutputBuffer and
+# their relatives hand back a pointer, and what a program does with it is read
+# plain fields (ctxt->myDoc, ctxt->wellFormed, the XPath context's node) and
+# pass it on.  So they are opaque, and the 300 functions that take one cross.
+# A program that stores a callback of its own in one of them, a SAX handler in
+# ctxt->sax above all, would have native code call x86: before this it
+# stopped at the stub instead.  The SAX handler and the validation context are
+# not listed, since programs do build those.
+library /usr/lib/libxml2.2.dylib
+
+opaque _xmlParserCtxt
+opaque _xmlXPathContext
+opaque _xmlOutputBuffer
+opaque _xmlParserInputBuffer
+opaque _xmlParserInput
+opaque _xmlCharEncodingHandler
+
+# The push parsers take a SAX handler, which a program does build.  Their
+# handlers cross the call when it is given none, as it is by a program that
+# wants the document built, and refuse it by name otherwise.
+special _xmlCreatePushParserCtxt xml_create_push_parser_ctxt
+special _htmlCreatePushParserCtxt html_create_push_parser_ctxt
+
+library /usr/lib/libsqlite3.dylib
+
+special _sqlite3_config sqlite3_config
+special _sqlite3_db_config sqlite3_db_config
+
+# libcurl's setters are variadic too, with one argument whose type the option's
+# number says (curl.h, CURLOPTTYPE_*); curl_easy_getinfo's is always a pointer
+# to the answer.  Hearts of Iron IV's libPDXSDK.dylib uses them.
+
+library /usr/lib/libcurl.4.dylib
+
+special _curl_easy_setopt curl_easy_setopt
+special _curl_easy_getinfo curl_easy_getinfo
+special _curl_multi_setopt curl_multi_setopt
+special _curl_share_setopt curl_share_setopt
+
+# MTLSetShaderCachePath and MTLGetShaderCachePath are exported but in no
+# header.  DXMT's winemetal.so declares them (src/winemetal/unix/cache.c) as
+# taking and answering the shader cache directory as an NSString.
+
+library /System/Library/Frameworks/Metal.framework/Versions/A/Metal
+
+fn _MTLSetShaderCachePath MTLSetShaderCachePath v(p)
+fn _MTLGetShaderCachePath MTLGetShaderCachePath p()
+
+# MTLMakeShaderCacheWritableByAllUsers is exported and declared nowhere, so its
+# arguments are unknown; D3DMetal calls it while it sets up its shader cache,
+# and what its name says it does - share that cache with other users - a
+# process can do without, so it is answered with 0 and not made.
+
+special _MTLMakeShaderCacheWritableByAllUsers nothing
+
+# MTLTextureSwizzleChannelsToKey and MTLTextureSwizzleKeyToChannels are declared
+# nowhere either; D3DMetal turns texture swizzles into keys with them.  Called
+# with the four swizzle bytes of an MTLTextureSwizzleChannels packed in one
+# register and a key back, on arm64 and under Rosetta alike, all 1296 swizzles
+# round-trip and come back as distinct keys, so they cross as scalars.
+
+fn _MTLTextureSwizzleChannelsToKey MTLTextureSwizzleChannelsToKey L(u)
+fn _MTLTextureSwizzleKeyToChannels MTLTextureSwizzleKeyToChannels u(L)
+
+# IsWindowVisible is exported but no header declares it any more; Apple's
+# Window Manager reference gives Boolean IsWindowVisible(WindowRef).  Wine's
+# winemac.drv calls IsWindowVisible(hwnd) from its Unix side when a window
+# takes SC_MOVE, and on macOS that binds to Carbon's, so Steam's webhelper
+# ended there whenever its window was dragged.
+
+library /System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
+
+fn _IsWindowVisible IsWindowVisible B(p)
+
+# AudioUnitSetProperty's value is bytes, and kAudioUnitProperty_SetRenderCallback
+# and kAudioOutputUnitProperty_SetInputCallback put a render callback in them,
+# which the I/O thread calls; its handler converts that function and refuses
+# the properties that carry other callbacks (src/bridge.c).
+
+library /System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
+
+special _AudioUnitSetProperty audio_unit_set_property
+
+library /System/Library/Frameworks/AudioUnit.framework/Versions/A/AudioUnit
+
+special _AudioUnitSetProperty audio_unit_set_property
+
+library /System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox
+
+special _AudioComponentRegister audio_component_register
+
+library /System/Library/Frameworks/AudioUnit.framework/Versions/A/AudioUnit
+
+special _AudioComponentRegister audio_component_register
+
+# compiler-rt's complex arithmetic and powi builtins, which no SDK header
+# declares (Unity 2019's libmonobdwgc imports __divdc3).  A _Complex double
+# comes back in xmm0/xmm1 on x86_64 and d0/d1 on arm64, as a {dd} structure
+# does, and a _Complex float in xmm0's low half and s0/s1, as {ff} does.  The
+# arm64 libSystem exports the multiplications but not the divisions, so ocerz
+# defines those itself (src/complexdiv.c) and the libSystem lookup finds them.
+
+library /usr/lib/libSystem.B.dylib
+
+fn ___divdc3 __divdc3 {dd}(dddd)
+fn ___muldc3 __muldc3 {dd}(dddd)
+fn ___divsc3 __divsc3 {ff}(ffff)
+fn ___mulsc3 __mulsc3 {ff}(ffff)
+fn ___powidf2 __powidf2 d(di)
+fn ___powisf2 __powisf2 f(fi)
+
+# locale_charset is libcharset's, which sdkgen folds into libiconv, since
+# binaries built against older SDKs import it by libiconv's ordinal.
+# localcharset.h is not in the libiconv pass.
+
+library /usr/lib/libiconv.2.dylib
+
+fn _locale_charset locale_charset p()
+
+library /usr/lib/libpcap.A.dylib
+
+opaque __sFILE
+
+# libRosetta's two questions about translation are put to the native library
+# by the process ocerz is, an arm64 one, and it answers no.  The guest is a
+# translated program and Rosetta's answer for it is yes, as sysctl.proc_translated
+# already says, so ocerz answers the question about the current process itself,
+# and the one about a pid when the pid is the guest's own.  Any other pid is the
+# native library's to answer.  rosetta_get_runtime_version crosses as it is:
+# the version of the Rosetta this Mac has, which is what the same call returns
+# in cache mode.
+
+library /usr/lib/libRosetta.dylib
+
+special _rosetta_is_current_process_translated rosetta_current_translated
+special _rosetta_is_process_translated rosetta_process_translated
