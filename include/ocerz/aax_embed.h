@@ -47,6 +47,10 @@ typedef struct aax_host_ops {
     void (*log)(int level, const char *text, void *user);            /* 0..3 */
     int (*protect_guest_code)(uint64_t addr, size_t len, int prot, void *user);
     void (*invalidate_host_code)(uint64_t addr, size_t size, void *user);
+    /* called from the core's signal path before the core handles SIGSEGV/SIGBUS:
+       return 1 if the host dealt with the fault (the core then returns), 0 to
+       let the core continue.  Uses the -fex fault hook slot (ocerz_engine_fault). */
+    int (*fault)(int sig, void *siginfo, void *ucontext, void *user);
     void *user;
 } aax_host_ops;
 

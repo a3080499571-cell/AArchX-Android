@@ -11,7 +11,9 @@
 #include "ocerz/jit.h"
 #include "ocerz/mem.h"
 #include "ocerz/vm.h"
-#include "ocerz/version.h"
+#include "ocerz/fex.h"
+
+#include <stdarg.h>
 
 #include <errno.h>
 #include <stddef.h>
@@ -25,6 +27,7 @@ struct aax_context {
     int mode;
     uint64_t lo, size;
     aax_host_ops ops;
+    int (*fault_cb)(int sig, void *siginfo, void *ucontext, void *user);
 };
 #define AAX_MAGIC 0x41415831u
 
@@ -36,6 +39,20 @@ static OcerzVM g_vm;          /* the port's one VM; ocerz_vm_process() points at
 extern int ocerz_android_bridge_register_named(const char *name, const void *fn, const char *notation);
 extern int ocerz_android_bridge_register_data(const char *name, const void *addr);
 extern int ocerz_android_mem_init(void);
+
+/* the core's signal path calls ocerez_engine_fault (from fex.h) before its own
+   crash handling; we put the host's `fault` there when it gave one. */
+static int aax_fault_trampoline(int sig, siginfo_t *si, void *uc)
+{
+    if (g_ctx.fault_cb)
+        return g_ctx.fault_cb(sig, si ? (void *)si : NULL, uc, g_ctx.ops.user);
+    return 0;
+}
+static void aax_invalidate_trampoline(uint64_t addr, uint64_t len)
+{
+    if (g_ctx.ops.invalidate_host_code)
+        g_ctx.ops.invalidate_host_code(addr, (size_t)len, g_ctx.ops.user);
+}
 
 int aax_create(const aax_host_ops *ops, int mode, uint64_t arena_lo,
                uint64_t arena_size, aax_context **out)
@@ -67,6 +84,13 @@ int aax_create(const aax_host_ops *ops, int mode, uint64_t arena_lo,
     g_ctx.size = arena_size;
     if (ops)
         g_ctx.ops = *ops;
+    g_ctx.fault_cb = g_ctx.ops.fault;
+    /* both slots are the core's own optional hooks (fex.h).  Save no old value:
+       an embed host is the engine owner. */
+    if (g_ctx.ops.fault)
+        ocerz_engine_fault = aax_fault_trampoline;
+    if (g_ctx.ops.invalidate_host_code)
+        ocerz_engine_invalidate = aax_invalidate_trampoline;
     g_created = 1;
     *out = &g_ctx;
     return AAX_OK;
@@ -85,6 +109,9 @@ int aax_set_host_ops(aax_context *ctx, const aax_host_ops *ops)
     if (!ctx || ctx->magic != AAX_MAGIC || !ops)
         return AAX_EINVAL;
     ctx->ops = *ops;
+    ctx->fault_cb = ops->fault;
+    ocerz_engine_fault = ops->fault ? aax_fault_trampoline : NULL;
+    ocerz_engine_invalidate = ops->invalidate_host_code ? aax_invalidate_trampoline : NULL;
     return AAX_OK;
 }
 
@@ -94,7 +121,10 @@ int aax_guest_pages(aax_context *ctx, uint64_t addr, size_t len, int prot)
         return AAX_EINVAL;
     /* change the protection of pages the host has already committed: NOT
        ocerz_map_fixed, which re-commits them (and wipes their contents) */
-    return ocerz_protect(addr, (uint64_t)len, prot) == 0 ? AAX_OK : AAX_EINVAL;
+    int rc = ocerz_protect(addr, (uint64_t)len, prot);
+    if (rc == 0 && ctx->ops.protect_guest_code)
+        ctx->ops.protect_guest_code(addr, len, prot, ctx->ops.user);
+    return rc == 0 ? AAX_OK : AAX_EINVAL;
 }
 
 int aax_guest_map(aax_context *ctx, uint64_t addr, size_t len, int prot)
@@ -155,12 +185,25 @@ int aax_invalidate_range(aax_context *ctx, uint64_t addr, size_t size)
     return AAX_OK;
 }
 
+/* The core's crash_handler asks ocerez_engine_fault first (fex.h) and returns
+   when it says it dealt with the fault.  aax_handle_fault sets that hook, so a
+   host handler can see every SIGSEGV/SIGBUS before the core does. */
+static int aax_host_fault_hook(int sig, siginfo_t *si, void *uc)
+{
+    aax_host_ops *o = &g_ctx.ops;
+    (void)o;
+    if (g_ctx.ops.user && g_ctx.fault_cb)
+        return g_ctx.fault_cb(sig, si, uc, g_ctx.ops.user);
+    return 0;
+}
 int aax_handle_fault(aax_context *ctx, int sig, void *siginfo, void *ucontext)
 {
-    (void)ctx; (void)sig; (void)siginfo; (void)ucontext;
-    /* v1: the core installs its own handlers (ocerz_vm_install_handlers); a host
-       that wants to filter faults first must chain to them itself. */
-    return 0;
+    /* Hand a host fault to the host's own `fault` hook, if it set one.  The
+       core's own path asks the same hook first through ocerez_engine_fault;
+       this entry is for a host that got the signal outside the core's handler. */
+    if (!ctx || ctx->magic != AAX_MAGIC || !ctx->fault_cb)
+        return 0;
+    return ctx->fault_cb(sig, siginfo, ucontext, ctx->ops.user);
 }
 
 void aax_thread_detach(void)
