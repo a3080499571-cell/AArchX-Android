@@ -81,3 +81,50 @@ In short: the core and the Android layer are in the tree, and the test programs
 exist for syscalls, signals, threads, dylibs, exceptions, TSO, ObjC and the
 bridge; the port is a work in progress and not every macOS-specific path has an
 Android equivalent.
+
+## Embedding surface (`aax_embed.h`)
+
+`include/ocerz/aax_embed.h` is a small, versioned C API for a host runtime that
+wants to run x86-64 guest code inside its own process (a game platform, a
+compatibility layer, a test harness).  It is a **thin** header: every function
+calls what the core already exports; nothing in the translator is duplicated.
+
+| Function | What it does |
+|---|---|
+| `aax_create(ops, mode, lo, size, &ctx)` | create the one context; `AAX_MODE_ARENA` (the core reserves the window, `guest_base` translates) or `AAX_MODE_IDENTITY` (guest address == host address, `ocerz_guest_base = 0`) |
+| `aax_destroy(ctx)` | drop the context |
+| `aax_set_host_ops(ctx, ops)` | replace the hooks |
+| `aax_guest_map(ctx, addr, len, prot)` | commit guest pages (`ocerz_map_fixed`) |
+| `aax_guest_pages(ctx, addr, len, prot)` | change a range's protection (`ocerz_protect`) + the host's `protect_guest_code` hook |
+| `aax_host_function_add(ctx, name, fn, notation)` | a host function the guest may call (its ABI notation from `ocerz/abi.h`) |
+| `aax_host_data_add(ctx, name, addr)` | a host data symbol (an ObjC class object, a constant) |
+| `aax_thread_attach(ctx)` | give the calling thread a guest CPU |
+| `aax_guest_callable(ctx, guest_fn, notation)` | a trampoline the host can call |
+| `aax_guest_call(ctx, guest_fn, call, stack_top)` | call a guest function with an explicit register/stack frame |
+| `aax_invalidate_all(ctx)` / `aax_invalidate_range(ctx, a, n)` | drop translations |
+| `aax_handle_fault(ctx, sig, siginfo, ucontext)` | hand a host fault to the host hook, then the core's handler |
+| `aax_version()` / `aax_abi_version()` | strings and the ABI number (`AAX_ABI_VERSION 1`) |
+
+### Host hooks (`aax_host_ops`)
+
+All optional; `abi_version` and `struct_size` let fields be appended later.
+
+| Hook | When it is called |
+|---|---|
+| `log(level, text, user)` | the core's `OCERZ_LOG` / `OCERZ_TRACE` / `OCERZ_FATAL` go through `ocerz_log_emit` and then this hook (levels 1/2/3); with no hook they go to stderr as before |
+| `protect_guest_code(addr, len, prot, user)` | after the core changes guest page protection (`aax_guest_pages`) |
+| `invalidate_host_code(addr, len, user)` | chained on the core's invalidate slot (`ocerz_engine_invalidate`) |
+| `fault(sig, siginfo, ucontext, user)` | chained on `ocerz_engine_fault`, which the core's signal path asks **before** its own crash handling; `aax_handle_fault` calls it too.  Return 1 = handled |
+
+### Limits (in the header, not bugs)
+
+- **ONE context per process.**  The core keeps singleton state (caches, tables)
+  that is not per-context yet; `aax_create` twice returns `AAX_ESTATE`.  For
+  several isolated instances use several processes.
+- No loader / Objective-C / syscall policy: a host that wants those uses the
+  `ocerz` headers (`loader.h`, the `android_*` API in `android_run.c`) directly.
+- `aax_handle_fault` with no `siginfo`/`ucontext` is a probe (returns 0) and
+  does not reach the core.
+
+The first tests are `tests/unit/test_aax_embed.c`, `test_aax_embed_hooks.c`,
+`test_aax_embed_identity.c` and `test_aax_embed_fault.c`.
