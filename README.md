@@ -61,6 +61,12 @@ The AArchX test trees (`tests/guest`, `tests/m32`, `tests/dynamic`) come with
 the upstream tree; the expected binaries and data are in git (with the
 exceptions listed in `.gitignore`).
 
+## Progress and hand-off
+
+`docs/TRACKING.md` is the project's memory: what is done, the measurements, how
+to build and test locally, the decisions taken, and what comes next. Read it
+first when picking the work up again.
+
 ## Licence
 
 AArchX is under the **LGPL-2.1-or-later**. This port is a modified version of
