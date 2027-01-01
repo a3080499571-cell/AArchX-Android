@@ -19,7 +19,7 @@ mkdir -p "$OUT/obj"
 
 FLAGS="-target aarch64-linux-android24 -march=armv8.1-a -fPIC -O2 -Iinclude"
 
-SRCS="decode a64emit flags flags_live interp interp_sse interp_ext x87 jit mem cpu loader tcache vm globals stack abi android_stubs android_syscall android_run android_bridge android_imports android_objc android_objc_enc android_dylib blocks"
+SRCS="decode a64emit flags flags_live interp interp_sse interp_ext x87 jit mem cpu loader tcache vm globals stack abi android_stubs android_syscall android_run android_bridge android_imports android_objc android_objc_enc android_dylib blocks nsmodule"
 for f in $SRCS; do
     "$CC" $FLAGS -c "src/$f.c" -o "$OUT/obj/$f.o"
 done

@@ -102,3 +102,16 @@ WEAK void ocerz_bridge_guest_enter(void *saved) { (void)saved; }
 WEAK void ocerz_bridge_guest_leave(const void *saved) { (void)saved; }
 WEAK uint64_t ocerz_bridge_native_thunk(const void *fn, const char *name, const char *notation)
 { (void)fn; (void)name; (void)notation; return 0; }
+
+/* ---- dyld's first API (1.0.8: nsmodule.c) dependencies, weak: no-op on Android until
+   the port supplies them (android_dylib.c can implement these over its export table). */
+WEAK uint64_t ocerz_dyld_flat_symbol(const char *usym) { (void)usym; return 0; }
+WEAK uint64_t ocerz_dyld_image_symbol(uint64_t mh, const char *usym) { (void)mh; (void)usym; return 0; }
+WEAK uint64_t ocerz_dyld_image_holding(uint64_t addr, uint64_t *path) { (void)addr; (void)path; return 0; }
+WEAK uint64_t ocerz_dyld_loaded_library(const char *path, int by) { (void)path; (void)by; return 0; }
+WEAK uint64_t ocerz_dyld_native_dlopen(struct OcerzVM *vm, const char *path, int mode, uint64_t caller, uint64_t st)
+{ (void)vm; (void)path; (void)mode; (void)caller; (void)st; return 0; }
+WEAK uint64_t ocerz_dlopen_from(struct OcerzVM *vm, const char *path, int mode, uint64_t caller)
+{ (void)vm; (void)path; (void)mode; (void)caller; return 0; }
+WEAK int ocerz_dyld_image_containing(uint64_t addr, uint64_t *mh, uint64_t *name)
+{ (void)addr; (void)mh; (void)name; return 0; }
