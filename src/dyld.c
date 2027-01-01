@@ -1793,6 +1793,7 @@ static uint64_t disk_flat_resolve(const char *name)
 }
 
 typedef struct RpathList RpathList;
+static int g_weak_dep;   /* the dependency being loaded is a weak one, which may be missing */
 static DynImage *load_disk_dylib(OcerzCache *cache, const char *install_name, DynImage *loader,
                                  const RpathList *rpaths);
 
@@ -2407,6 +2408,14 @@ static uint64_t resolve_import(OcerzCache *cache, DynImage *img, const char *nam
         value = disk_flat_resolve_ex(name, &found);
     if (!found && (libord == -1 || libord == -2 || libord == -3))
         value = main_image_resolve_ex(name, &found);
+    /* A cached library that img itself is the first to link is not on the loaded list yet when img is bound:
+       AudioDSP.component's copies of libAudioDSPCore's templates were all left null. */
+    if (!found && libord == BIND_SPECIAL_DYLIB_WEAK_LOOKUP && ocerz_mode == OCERZ_MODE_CACHE) {
+        const char *dep;
+        for (int i = 1; !found && (dep = dimg_ordinal_name(img, i)) != NULL; i++)
+            if (dep[0] != '@')
+                value = ocerz_cache_resolve_in_image(cache, dep, name, &found);
+    }
     if (!found && ocerz_mode == OCERZ_MODE_NATIVE) {
         const char *hit = NULL;
         value = virt_ondemand_resolve_ex(cache, img, name, &found, &hit);
@@ -3933,6 +3942,20 @@ static int image_is_foundation(uint64_t mh)
     return id && strstr(id, "/Foundation.framework/") != NULL;
 }
 
+/*
+ * What every image needs before any of its code runs: its thread-local variables, then its +load methods.  The launch
+ * registers the images it starts, but a framework opened later, and the cached ones a dylib opened later links, came
+ * here with descriptors that still named libdyld's _tlv_bootstrap_error, which aborts: Skype for Business did, in VFX,
+ * when its audio settings were tried.
+ */
+static void image_first_run(OcerzVM *vm, OcerzCache *cache, uint64_t mh, uint64_t stack_top)
+{
+    if (ocerz_mode == OCERZ_MODE_CACHE)
+        ocerz_tlv_register_image(vm, cache, mh, stack_top);
+    if (!vm->exited)
+        ocerz_dyldapi_run_image_loads(vm, mh, stack_top);
+}
+
 static void run_image_inits(OcerzVM *vm, uint64_t mh, const uint64_t *ia, uint64_t stack_top)
 {
     const uint8_t *h = (const uint8_t *)ocerz_g2h(mh);
@@ -4187,7 +4210,7 @@ static void init_closure(OcerzVM *vm, OcerzCache *cache, uint64_t mh,
         int prev_tol = ocerz_init_tolerant;
         ocerz_init_tolerant = 1;
         if (!g_load_done[idx] && !getenv("OCERZ_NO_CLOSURE_LOADS")) {
-            ocerz_dyldapi_run_image_loads(vm, m, stack_top);
+            image_first_run(vm, cache, m, stack_top);
             g_load_done[idx] = 1;
             if (vm->exited) {
                 ocerz_init_tolerant = prev_tol;
@@ -4284,7 +4307,7 @@ static void run_init_phase(OcerzVM *vm, OcerzCache *cache, uint64_t mh,
         return;
     if (mh != skip_mh && (g_init_force || g_eager_n == 0 || eager_has(mh))) {
         if (idx < 0 || !g_load_done[idx]) {
-            ocerz_dyldapi_run_image_loads(vm, mh, stack_top);
+            image_first_run(vm, cache, mh, stack_top);
             if (idx >= 0)
                 g_load_done[idx] = 1;
             if (vm->exited)
@@ -4354,7 +4377,7 @@ static void run_load_phase(OcerzVM *vm, OcerzCache *cache, uint64_t mh, uint64_t
     if (vm->exited)
         return;
     if (mh != skip_mh && (g_init_force || g_eager_n == 0 || eager_has(mh))) {
-        ocerz_dyldapi_run_image_loads(vm, mh, stack_top);
+        image_first_run(vm, cache, mh, stack_top);
         if (idx >= 0)
             g_load_done[idx] = 1;
     }
@@ -5040,6 +5063,8 @@ static void cacheguest_bind_all(OcerzCache *cache, DynImage *loader)
 static DynImage *load_disk_dylib(OcerzCache *cache, const char *install_name, DynImage *loader,
                                  const RpathList *rpaths)
 {
+    int weak_dep = g_weak_dep;   /* this image's own: what it loads in turn is not weak because of it */
+    g_weak_dep = 0;
     g_ndl.host_only = 0;
     DynImage *by_name = dimg_find_by_install_name(install_name);
     if (by_name)
@@ -5151,6 +5176,8 @@ static DynImage *load_disk_dylib(OcerzCache *cache, const char *install_name, Dy
         if (ocerz_mode == OCERZ_MODE_NATIVE)
             OCERZ_LOG("dynamic: %s is not on disk, native mode has no image for it yet\n",
                       resolved);
+        else if (weak_dep)
+            OCERZ_LOG("dynamic: %s is not on this system; it is a weak dependency, left out\n", resolved);
         else
             OCERZ_FATAL("Library not loaded: %s (no such file)\n", resolved);
         if (g_ndl.active) {
@@ -5241,7 +5268,9 @@ static void load_disk_deps(OcerzCache *cache, DynImage *loader, const RpathList 
             uint32_t noff = rd32(lc + 8);
             if (noff < rd32(lc + 4)) {
                 const char *name = (const char *)(lc + noff);
+                g_weak_dep = cmd == LC_LOAD_WEAK_DYLIB;
                 DynImage *dep = load_disk_dylib(cache, name, loader, rpaths);
+                g_weak_dep = 0;
                 /* A library the host has but no database describes stops the
                    dlopen only if something is imported from it: the binds
                    count those as misses, Symbol not found, so one nothing
@@ -6593,6 +6622,75 @@ uint64_t ocerz_dyld_native_image_export(const char *install_name, const char *us
     return found ? v : 0;
 }
 
+static uint64_t native_ondemand(const char *usym, int *found);
+
+static uint64_t own_symbol(DynImage *d, const char *usym)
+{
+    int found = 0;
+    uint64_t v = ndl_lookup_in(d, usym, &found);
+    return found ? v : 0;
+}
+
+static int images_loaded(void) { return ocerz_mode == OCERZ_MODE_NATIVE ? ndl_pub() : g_dimgs_n; }
+
+/* Native mode loads a system library's image when something asks it for a symbol, so what the program's own images do
+   not export is looked for the way dlsym does, but only when this process has the library in memory: a framework that
+   nothing loaded defines nothing. */
+uint64_t ocerz_dyld_flat_symbol(const char *usym)
+{
+    uint64_t v = g_main_dimg_valid ? own_symbol(&g_main_dimg, usym) : 0;
+    for (int i = 0, n = images_loaded(); i < n && !v; i++)
+        v = own_symbol(&g_dimgs[i], usym);
+    if (v || !usym[0])
+        return v;
+    int found = 0;
+    if (ocerz_mode != OCERZ_MODE_NATIVE)
+        return g_run_cache ? cache_flat_loaded_ex(g_run_cache, usym, &found) : 0;
+    if (usym[0] != '_' || !g_run_cache || !g_main_dimg_valid || !dlsym(RTLD_DEFAULT, usym + 1))
+        return 0;
+    v = native_ondemand(usym, &found);
+    return found ? v : 0;
+}
+
+uint64_t ocerz_dyld_image_symbol(uint64_t mh, const char *usym)
+{
+    DynImage *d = mh == ocerz_main_mh && g_main_dimg_valid ? &g_main_dimg : NULL;
+    for (int i = 0, n = images_loaded(); i < n && !d; i++)
+        if (g_dimgs[i].load_base == mh)
+            d = &g_dimgs[i];
+    if (mh && d)
+        return own_symbol(d, usym);
+    int found = 0;
+    if (!mh || ocerz_mode == OCERZ_MODE_NATIVE || !g_run_cache || !ocerz_cache_has_image(g_run_cache, mh))
+        return 0;
+    uint64_t v = ocerz_cache_resolve_in_mh(g_run_cache, mh, usym, &found);
+    return found ? v : 0;
+}
+
+uint64_t ocerz_dyld_image_holding(uint64_t addr, uint64_t *path)
+{
+    uint64_t mh = 0;
+    if (ocerz_mode != OCERZ_MODE_NATIVE)
+        return ocerz_dyldapi_image_holding(addr, path);
+    return ocerz_dyld_image_containing(addr, &mh, path) ? mh : 0;
+}
+
+uint64_t ocerz_dyld_loaded_library(const char *path, int by_install_name)
+{
+    char real[PATH_MAX];
+    DynImage *d = dimg_find_by_path(path);
+    if (!d && strchr(path, '/') && realpath(path, real))
+        d = dimg_find_by_path(real);
+    if (!d && by_install_name)
+        d = dimg_find_by_install_name(path);
+    if (d)
+        return d->load_base;
+    if (ocerz_mode == OCERZ_MODE_NATIVE || !g_run_cache)
+        return 0;
+    uint64_t mh = dep_find(g_run_cache, path);
+    return mh && ocerz_dyldapi_cache_image_loaded(mh) ? mh : 0;
+}
+
 static void ndl_handle_text(uint64_t handle, char *out, size_t n)
 {
     if (handle == NDL_DEFAULT)
@@ -6623,6 +6721,20 @@ uint64_t ocerz_dyld_native_dlsym(uint64_t handle, const char *name, uint64_t cal
     return v;
 }
 
+/* A system library no linked one exports usym from, loaded for it.  It joins the image list, or the next name looked
+   up in the same library is neither in a listed image nor in one left to load: of a run of dlsyms only the first was
+   found. */
+static uint64_t native_ondemand(const char *usym, int *found)
+{
+    pthread_mutex_lock(&g_load_lock);
+    int before = g_dimgs_n;
+    uint64_t v = virt_ondemand_resolve_ex(g_run_cache, &g_main_dimg, usym, found, NULL);
+    if (g_dimgs_n != before)
+        native_publish();
+    pthread_mutex_unlock(&g_load_lock);
+    return v;
+}
+
 static uint64_t native_dlsym_inner(uint64_t handle, const char *name, uint64_t caller)
 {
     char htext[32];
@@ -6647,9 +6759,7 @@ static uint64_t native_dlsym_inner(uint64_t handle, const char *name, uint64_t c
            MTLCopyAllDevices so).  Such a library's virtual image is loaded on
            demand, as for an import no linked library exports. */
         if (!found && ocerz_mode == OCERZ_MODE_NATIVE && g_run_cache && g_main_dimg_valid) {
-            pthread_mutex_lock(&g_load_lock);
-            v = virt_ondemand_resolve_ex(g_run_cache, &g_main_dimg, usym, &found, NULL);
-            pthread_mutex_unlock(&g_load_lock);
+            v = native_ondemand(usym, &found);
         }
     } else if (handle == NDL_MAIN_ONLY) {
         if (g_main_dimg_valid)
@@ -6677,11 +6787,8 @@ static uint64_t native_dlsym_inner(uint64_t handle, const char *name, uint64_t c
             for (int i = 0, pub = ndl_pub(); i < pub && !found; i++)
                 if (&g_dimgs[i] != d && ocerz_apidb_library(g_dimgs[i].install_name))
                     v = ndl_lookup_in(&g_dimgs[i], usym, &found);
-            if (!found && g_run_cache && g_main_dimg_valid) {
-                pthread_mutex_lock(&g_load_lock);
-                v = virt_ondemand_resolve_ex(g_run_cache, &g_main_dimg, usym, &found, NULL);
-                pthread_mutex_unlock(&g_load_lock);
-            }
+            if (!found && g_run_cache && g_main_dimg_valid)
+                v = native_ondemand(usym, &found);
         }
     }
     if (memo)

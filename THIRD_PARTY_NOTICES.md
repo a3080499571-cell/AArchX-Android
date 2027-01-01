@@ -26,6 +26,7 @@ same LGPL-2.1-or-later:
 | `src/android_objc_enc.c` | LGPL-2.1-or-later |
 | `src/android_run.c` | LGPL-2.1-or-later |
 | `src/android_stubs.c` | LGPL-2.1-or-later |
+| `include/ocerz/nsmodule.h` | LGPL-2.1-or-later |
 | `scripts/build-android.sh` | LGPL-2.1-or-later |
 | `tests/android/` | LGPL-2.1-or-later |
 
