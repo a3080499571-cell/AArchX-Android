@@ -5,8 +5,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for reporting. Please read [docs/troubleshooting.md](https://github.com/mont127/AArchX/blob/main/docs/troubleshooting.md) first; it explains every `ocerz:` message.
-        Security problems do not belong here. Report them privately, as [SECURITY.md](https://github.com/mont127/AArchX/blob/main/SECURITY.md) describes.
+        Thank you for reporting. Please read [docs/troubleshooting.md](https://github.com/a3080499571-cell/AArchX-Android/blob/main/docs/troubleshooting.md) first; it explains every `ocerz:` message.
+        Security problems do not belong here. Report them privately, as [SECURITY.md](https://github.com/a3080499571-cell/AArchX-Android/blob/main/SECURITY.md) describes.
   - type: input
     id: version
     attributes:

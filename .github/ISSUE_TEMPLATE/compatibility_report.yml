@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Reports like this build the list in [docs/compatibility.md](https://github.com/mont127/AArchX/blob/main/docs/compatibility.md). Only x86-64 programs count: one that also ships an arm64 build runs natively and says nothing about ocerz.
+        Reports like this build the list in [docs/compatibility.md](https://github.com/a3080499571-cell/AArchX-Android/blob/main/docs/compatibility.md). Only x86-64 programs count: one that also ships an arm64 build runs natively and says nothing about ocerz.
   - type: input
     id: program
     attributes:
