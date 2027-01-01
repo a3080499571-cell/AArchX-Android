@@ -1,5 +1,11 @@
 # AArchX for Android
 
+[![android-compile](https://github.com/a3080499571-cell/AArchX-Android/actions/workflows/android-compile.yml/badge.svg?branch=main)](https://github.com/a3080499571-cell/AArchX-Android/actions/workflows/android-compile.yml)
+[![license: LGPL-2.1](https://img.shields.io/badge/license-LGPL--2.1-blue.svg)](LICENSE)
+[![upstream](https://img.shields.io/badge/upstream-AArchX%20v1.0.8-blue.svg)](https://github.com/mont127/AArchX)
+
+
+
 An **Android (arm64) port of [AArchX](https://github.com/mont127/AArchX)**: an
 x86-64 → arm64 translator written from scratch (decoder, interpreter, JIT,
 dynamic linker, syscall layer), and the Android layer that lets it load and run
