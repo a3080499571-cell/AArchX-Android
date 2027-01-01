@@ -44,6 +44,7 @@ struct android_dylib {
     uint64_t load_base;
     uint64_t slide;
     uint64_t lo, hi;
+    int sym_begin, sym_end;   /* range of g_syms added by add_exports() for this dylib */
 };
 static struct android_dylib g_dylibs[ANDROID_DYLIB_MAX];
 static int g_dylibs_n;
@@ -352,7 +353,9 @@ static int load_one_dylib(const char *path, int depth, int *loaded)
     d->slide = img.slide;
     d->lo = img.vmaddr_lo;
     d->hi = img.vmaddr_hi;
+    d->sym_begin = g_syms_n;
     add_exports(path, img.load_base);
+    d->sym_end = g_syms_n;
     char ddir[1024];
     snprintf(ddir, sizeof ddir, "%s", path);
     char *ds = strrchr(ddir, '/');
@@ -464,4 +467,49 @@ void ocerz_android_dylib_run_inits(void)
         ocerz_android_objc_run_loads(g_dylibs[i].path, g_dylibs[i].slide);
     for (int i = g_dylibs_n - 1; i >= 0; i--)
         ocerz_android_run_init_funcs(g_dylibs[i].path, g_dylibs[i].slide);
+}
+
+/* ---- dyld's first API support (1.0.8 nsmodule.c) --------------------------
+ * nsmodule.c asks these four; in the macOS build they live in dyld.c, which the
+ * Android build leaves out.  Here they answer from android_dylib's export table:
+ * a name is defined when a loaded image exports it (Rosetta's rule). */
+
+uint64_t ocerz_dyld_flat_symbol(const char *usym)
+{
+    if (!usym) return 0;
+    for (int i = 0; i < g_syms_n; i++)
+        if (strcmp(g_syms[i].name, usym) == 0) return g_syms[i].addr;
+    return 0;
+}
+
+uint64_t ocerz_dyld_image_symbol(uint64_t mh, const char *usym)
+{
+    if (!usym) return 0;
+    for (int k = 0; k < g_dylibs_n; k++) {
+        if (g_dylibs[k].load_base != mh) continue;
+        for (int i = g_dylibs[k].sym_begin; i < g_dylibs[k].sym_end; i++)
+            if (strcmp(g_syms[i].name, usym) == 0) return g_syms[i].addr;
+        return 0;
+    }
+    return 0;
+}
+
+uint64_t ocerz_dyld_image_holding(uint64_t addr, uint64_t *path)
+{
+    for (int k = 0; k < g_dylibs_n; k++) {
+        if (addr >= g_dylibs[k].lo && addr < g_dylibs[k].hi) {
+            if (path) { /* caller wants a string pointer; leave 0 until needed */ (void)path; }
+            return g_dylibs[k].load_base;
+        }
+    }
+    return 0;
+}
+
+uint64_t ocerz_dyld_loaded_library(const char *path, int by_install_name)
+{
+    (void)by_install_name;
+    if (!path) return 0;
+    for (int k = 0; k < g_dylibs_n; k++)
+        if (strcmp(g_dylibs[k].path, path) == 0) return g_dylibs[k].load_base;
+    return 0;
 }
