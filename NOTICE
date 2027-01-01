@@ -11,6 +11,9 @@ Copyright (C) 2026 the AArchX authors.
 
 This repository
 ---------------
+Copyright (C) 2026 AArchX-Android contributors
+Licence: GNU Lesser General Public License, version 2.1 or later (LGPL-2.1-or-later).
+
 A modified version of AArchX for Android. The translation core (decoder,
 interpreter, JIT, dynamic linker, syscall layer, translation cache) comes from
 AArchX; the Android layer (android_compat.h, android_bridge.c, android_syscall.c,
