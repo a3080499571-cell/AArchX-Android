@@ -1,7 +1,6 @@
 #ifndef OCERZ_ANDROID_BYTEORDER_SHIM
 #define OCERZ_ANDROID_BYTEORDER_SHIM
 #include <stdint.h>
-#include <sys/endian.h>
 #ifndef OSSwapHostToBigInt32
 #define OSSwapHostToBigInt32(x) __builtin_bswap32((uint32_t)(x))
 #endif
