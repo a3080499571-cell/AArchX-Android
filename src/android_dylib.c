@@ -513,3 +513,21 @@ uint64_t ocerz_dyld_loaded_library(const char *path, int by_install_name)
         if (strcmp(g_dylibs[k].path, path) == 0) return g_dylibs[k].load_base;
     return 0;
 }
+
+/* ---- NSIsSymbolNameDefined and the rest of dyld's first API (1.0.8) ------
+ * The bridge entry point: a guest call with the ABI registers already unpacked.
+ * The value returned is what ocerz_nsmodule computes; the caller (android_bridge)
+ * puts it into rax. */
+#include "ocerz/nsmodule.h"
+uint64_t ocerz_android_ns_symbol(const char *name)
+{
+    /* the bridge hands a 'p' argument to the host already translated (ocerz_g2h);
+       ocerz_nsmodule translates it again, so give it the guest address back. */
+    uint64_t a[4] = { name ? ocerz_h2g(name) : 0, 0, 0, 0 };
+    return ocerz_nsmodule(NULL, NULL, OCERZ_NS_BIND, a, 0, 0);
+}
+uint64_t ocerz_android_ns_is_defined(const char *name)
+{
+    uint64_t a[4] = { name ? ocerz_h2g(name) : 0, 0, 0, 0 };
+    return ocerz_nsmodule(NULL, NULL, OCERZ_NS_IS_DEFINED, a, 0, 0);
+}
