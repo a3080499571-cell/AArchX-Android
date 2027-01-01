@@ -39,9 +39,8 @@ The files below are AArchX's, with the changes for Android in place:
 `src/abi.c`, `src/blocks.c`, `src/cpu.c`, `src/interp.c`, `src/interp_ext.c`,
 `src/jit.c`, `src/loader.c`, `src/mem.c`, `src/tcache.c`, `src/vm.c`.
 
-That list is the diff of `a3080499571-cell/AArchX` branch `android-port`
-against `mont127/AArchX` `main` (297 commits ahead, 6 behind at the time of the
-port): 16 files modified, 284 added.
+That list is the difference between this port and upstream AArchX `main`
+(16 files modified, 284 files added for the port).
 
 Each such file states the modification at its top (a comment saying it is this
 port's change) and the history of the change is in the git log.
