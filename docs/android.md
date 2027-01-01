@@ -76,8 +76,7 @@ The AArchX unit, guest, 32-bit and dynamic test trees are also included.
 
 ## What is not done yet
 
-See `docs/android-status.md` for the current state (what runs, what is missing).
-In short: the core and the Android layer are in the tree, and the test programs
+The core and the Android layer are in the tree, and the test programs
 exist for syscalls, signals, threads, dylibs, exceptions, TSO, ObjC and the
 bridge; the port is a work in progress and not every macOS-specific path has an
 Android equivalent.
