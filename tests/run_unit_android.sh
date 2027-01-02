@@ -19,7 +19,7 @@ CC=${CLANG:-clang}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
-SRCS="decode a64emit flags flags_live interp interp_sse interp_ext x87 jit mem cpu loader tcache vm globals stack abi android_stubs android_syscall android_run android_bridge android_imports android_objc android_objc_enc android_dylib blocks aax_embed"
+SRCS="decode a64emit flags flags_live interp interp_sse interp_ext x87 jit mem cpu loader tcache vm globals stack abi android_stubs android_syscall android_run android_bridge android_imports android_objc android_objc_enc android_dylib blocks aax_embed nsmodule"
 OUT=${UNIT_OUT:-$(mktemp -d)}
 FLAGS="--target=aarch64-linux-gnu -march=armv8.2-a+lse+rcpc+crc -O2 -w -DNDEBUG -Iinclude -fPIC"
 
@@ -27,8 +27,8 @@ FLAGS="--target=aarch64-linux-gnu -march=armv8.2-a+lse+rcpc+crc -O2 -w -DNDEBUG 
 SKIP_BUILD="test_a64emit test_abi test_apidb test_attach test_blocks test_bridge test_loader test_m32 test_objcbridge test_syscall test_vdylib test_wow64 test_cache test_interp32 test_jit32"
 # Apple arm64 packing assumption (narrow stack arguments); AAPCS64 differs.
 SKIP_KNOWN="test_callback"
-# Needs the Mach shared-mapping path (mach_vm_remap / shared cache).
-SKIP_KNOWN="$SKIP_KNOWN test_shared_map test_jit_hwtso test_jit_order_transition"
+# Mach-specific pieces (the tier sampler / hw TSO ask); see the upstream issue #35 answer.
+SKIP_KNOWN="$SKIP_KNOWN test_jit_hwtso test_jit_order_transition"
 
 for f in $SRCS; do
     $CC $FLAGS -c "src/$f.c" -o "$OUT/$f.o" || { echo "core compile failed: $f" >&2; exit 1; }
